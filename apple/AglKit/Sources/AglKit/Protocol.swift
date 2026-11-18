@@ -584,6 +584,11 @@ public struct Arg: Equatable, Sendable, Codable {
     public var name: String
     public var value: Value
 
+    public init(name: String, value: Value) {
+        self.name = name
+        self.value = value
+    }
+
     public init(from decoder: Decoder) throws {
         var c = try decoder.unkeyedContainer()
         name = try c.decode(String.self)
