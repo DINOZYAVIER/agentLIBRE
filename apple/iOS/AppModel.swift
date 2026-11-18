@@ -89,7 +89,8 @@ final class AppModel {
 
     private func connect() async -> Bridge? {
         if let bridge { return bridge }
-        guard let pairing else { return nil }
+        // One connection at a time.
+        guard let pairing, status != .connecting else { return nil }
         status = .connecting
         let bridge = Bridge(pairing: pairing)
         do {
@@ -121,7 +122,10 @@ final class AppModel {
 
     /// `request`'s reply; a failure is shown and gives `nil`.
     private func call(_ request: Request) async -> Reply? {
-        guard let bridge = await connect() else { return nil }
+        // A connection lost: made again, and the session opened again, so
+        // that its reports come.
+        if bridge == nil { await resume() }
+        guard let bridge else { return nil }
         do {
             return try await bridge.call(request)
         } catch BridgeError.refused(let error) {

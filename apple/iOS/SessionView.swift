@@ -36,6 +36,21 @@ struct SessionView: View {
         }
         .navigationTitle(model.session?.title ?? "")
         .navigationBarTitleDisplayMode(.inline)
+        .safeAreaInset(edge: .top) {
+            if case let .failed(text) = model.status {
+                HStack {
+                    Label(text, systemImage: "exclamationmark.triangle")
+                        .font(.footnote)
+                        .foregroundStyle(.red)
+                    Spacer()
+                    Button("Try again") { Task { await model.resume() } }
+                        .font(.footnote)
+                }
+                .padding(.horizontal)
+                .padding(.vertical, 6)
+                .background(.bar)
+            }
+        }
         .safeAreaInset(edge: .bottom) {
             InputBar(typing: $typing)
         }
