@@ -1,0 +1,20 @@
+{"request":"hello","version":1,"human":true,"lang":"ru","pid":4242}
+{"request":"open","dir":"/home/u/repos/p","plane":"work","resume":"20261117-120000-ab12","function":null,"reasoning":"high","yes":false,"one_request":false,"start_server":true}
+{"request":"sessions"}
+{"request":"subscribe","session":null}
+{"request":"subscribe","session":"20261117-120000-ab12"}
+{"request":"say","session":"20261117-120000-ab12","message":"привет\nи «кавычки»","attached":[{"number":1,"kind":"audio","name":"voice.m4a","ext":"m4a","base64":"AAAAGGZ0eXBNNEEg"}],"reasoning":null}
+{"request":"stop","session":"s"}
+{"request":"remember","session":"s","name":"n","text":"t","workspace":true}
+{"request":"remove","session":"s","name":"n"}
+{"request":"look","session":"s","look":"list"}
+{"request":"look","session":"s","look":{"show":{"name":"n"}}}
+{"request":"rename","session":"s","name":"n"}
+{"request":"new","session":"s"}
+{"request":"compact","session":"s","reasoning":"low"}
+{"request":"record","session":"s","lines":[{"line":"/status","failed":false,"output":null}]}
+{"request":"transcribe","dir":"/home/u/repos/p","plane":"work","audio":{"number":1,"kind":"audio","name":"voice.m4a","ext":"m4a","base64":"AAAAGGZ0eXBNNEEg"}}
+{"request":"answer","question":3,"answer":"y"}
+{"request":"answer","question":4,"answer":null}
+{"request":"close","session":"s"}
+{"request":"history","session":"s"}

@@ -536,3 +536,6 @@ pub fn send<T: Serialize>(writer: &mut impl Write, message: &T) -> io::Result<()
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod fixtures;

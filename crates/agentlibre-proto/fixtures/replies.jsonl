@@ -1,0 +1,83 @@
+{"reply":"hello","version":1,"pid":1234}
+{"reply":"refused","error":"нет такой сессии"}
+{"reply":"ok"}
+{"reply":"opened","session":{"id":"20261117-120000-ab12","name":"bridge","plane":"work","outputs":"/home/u/.local/share/agentLIBRE/p/outputs/20261117-120000-ab12","unfinished":null,"media":[1,0,2]},"resumed":true,"function":"coder","workspace":"/home/u/repos/p","server_url":"http://127.0.0.1:8080","context":32768,"reasoning":"high"}
+{"reply":"opened","session":{"id":"","name":null,"plane":null,"outputs":"","unfinished":"plan","media":[0,0,0]},"resumed":false,"function":"","workspace":"","server_url":"","context":null,"reasoning":null}
+{"reply":"sessions","sessions":[{"id":"20261117-120000-ab12","name":"bridge","plane":"work","workspace":"/home/u/repos/p","function":"coder","pids":[100,200],"busy":true},{"id":"20261116-090000-cd34","name":null,"plane":null,"workspace":"/home/u","function":"chat","pids":[],"busy":false}]}
+{"reply":"sessions","sessions":[]}
+{"reply":"transcribed","text":"что в этой папке?"}
+{"reply":"history","session":"20261117-120000-ab12","events":[{"user":"что в этой папке?"},{"state":"plan"},{"thinking":"let me look"},{"call":{"text":"let me look","call":{"id":"c1","name":"bash","args":[["command",{"text":"ls"}],["timeout",{"int":-5}]]}}},{"call":{"text":null,"call":{"id":"c2","name":"read","args":[]}}},{"result":{"id":"c1","outcome":"ok","content":"Cargo.toml\ncrates"}},{"result":{"id":"c2","outcome":"fail","content":"no such file"}},{"result":{"id":"c3","outcome":"timeout","content":""}},{"result":{"id":"c4","outcome":"interrupted","content":""}},{"forge":{"name":"agl-083","kind":"created","section":null}},{"forge":{"name":"agl-083","kind":"edited","section":"Progress"}},{"forge":{"name":"agl-083","kind":"appended","section":"Progress"}},{"forge":{"name":"agl-083","kind":"removed","section":null}},{"forge":{"name":"agl-083","kind":"status_changed","section":null}},{"forge":{"name":"agl-083","kind":"renamed","section":null}},{"answer":"**Готово**: `ls` показал две записи."},{"cut_off":{"limit":4096,"thinking":1024,"discarded":12,"call":true}},{"cut_off":{"limit":4096,"thinking":null,"discarded":0,"call":false}},{"stir":{"attempt":1,"error":"not JSON"}},{"stop":"step_limit"},{"stop":"context_full"},{"stop":"server_error"},{"stop":"interrupted"},{"stop":"stir_limit"},{"memory":{"name":"editor","kind":"added","text":"helix"}},{"memory":{"name":"editor","kind":"edited","text":"vim"}},{"memory":{"name":"editor","kind":"removed","text":null}},{"media":{"kind":"image","number":1,"sha256":"abababababababababababababababababababababababababababababababab","ext":"png","name":"screen.png","transcript":null,"frames":[]}},{"media":{"kind":"video","number":1,"sha256":"cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd","ext":"mp4","name":"clip.mp4","transcript":"hello","frames":[{"at":0.0,"sha256":"efefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefef"},{"at":2.5,"sha256":"0101010101010101010101010101010101010101010101010101010101010101"}]}},{"media":{"kind":"audio","number":2,"sha256":"2323232323232323232323232323232323232323232323232323232323232323","ext":"m4a","name":"voice.m4a","transcript":"привет","frames":[]}},{"compact":{"summary":"the bridge is done","question":"what next?"}},{"compact":{"summary":"s","question":null}},{"command":{"line":"/status","failed":true,"output":"no server"}}]}
+{"reply":"sent","session":"20261117-120000-ab12","sent":{"report":{"event":{"user":"что в этой папке?"}}}}
+{"reply":"sent","session":"20261117-120000-ab12","sent":{"report":{"event":{"state":"plan"}}}}
+{"reply":"sent","session":"20261117-120000-ab12","sent":{"report":{"event":{"thinking":"let me look"}}}}
+{"reply":"sent","session":"20261117-120000-ab12","sent":{"report":{"event":{"call":{"text":"let me look","call":{"id":"c1","name":"bash","args":[["command",{"text":"ls"}],["timeout",{"int":-5}]]}}}}}}
+{"reply":"sent","session":"20261117-120000-ab12","sent":{"report":{"event":{"call":{"text":null,"call":{"id":"c2","name":"read","args":[]}}}}}}
+{"reply":"sent","session":"20261117-120000-ab12","sent":{"report":{"event":{"result":{"id":"c1","outcome":"ok","content":"Cargo.toml\ncrates"}}}}}
+{"reply":"sent","session":"20261117-120000-ab12","sent":{"report":{"event":{"result":{"id":"c2","outcome":"fail","content":"no such file"}}}}}
+{"reply":"sent","session":"20261117-120000-ab12","sent":{"report":{"event":{"result":{"id":"c3","outcome":"timeout","content":""}}}}}
+{"reply":"sent","session":"20261117-120000-ab12","sent":{"report":{"event":{"result":{"id":"c4","outcome":"interrupted","content":""}}}}}
+{"reply":"sent","session":"20261117-120000-ab12","sent":{"report":{"event":{"forge":{"name":"agl-083","kind":"created","section":null}}}}}
+{"reply":"sent","session":"20261117-120000-ab12","sent":{"report":{"event":{"forge":{"name":"agl-083","kind":"edited","section":"Progress"}}}}}
+{"reply":"sent","session":"20261117-120000-ab12","sent":{"report":{"event":{"forge":{"name":"agl-083","kind":"appended","section":"Progress"}}}}}
+{"reply":"sent","session":"20261117-120000-ab12","sent":{"report":{"event":{"forge":{"name":"agl-083","kind":"removed","section":null}}}}}
+{"reply":"sent","session":"20261117-120000-ab12","sent":{"report":{"event":{"forge":{"name":"agl-083","kind":"status_changed","section":null}}}}}
+{"reply":"sent","session":"20261117-120000-ab12","sent":{"report":{"event":{"forge":{"name":"agl-083","kind":"renamed","section":null}}}}}
+{"reply":"sent","session":"20261117-120000-ab12","sent":{"report":{"event":{"answer":"**Готово**: `ls` показал две записи."}}}}
+{"reply":"sent","session":"20261117-120000-ab12","sent":{"report":{"event":{"cut_off":{"limit":4096,"thinking":1024,"discarded":12,"call":true}}}}}
+{"reply":"sent","session":"20261117-120000-ab12","sent":{"report":{"event":{"cut_off":{"limit":4096,"thinking":null,"discarded":0,"call":false}}}}}
+{"reply":"sent","session":"20261117-120000-ab12","sent":{"report":{"event":{"stir":{"attempt":1,"error":"not JSON"}}}}}
+{"reply":"sent","session":"20261117-120000-ab12","sent":{"report":{"event":{"stop":"step_limit"}}}}
+{"reply":"sent","session":"20261117-120000-ab12","sent":{"report":{"event":{"stop":"context_full"}}}}
+{"reply":"sent","session":"20261117-120000-ab12","sent":{"report":{"event":{"stop":"server_error"}}}}
+{"reply":"sent","session":"20261117-120000-ab12","sent":{"report":{"event":{"stop":"interrupted"}}}}
+{"reply":"sent","session":"20261117-120000-ab12","sent":{"report":{"event":{"stop":"stir_limit"}}}}
+{"reply":"sent","session":"20261117-120000-ab12","sent":{"report":{"event":{"memory":{"name":"editor","kind":"added","text":"helix"}}}}}
+{"reply":"sent","session":"20261117-120000-ab12","sent":{"report":{"event":{"memory":{"name":"editor","kind":"edited","text":"vim"}}}}}
+{"reply":"sent","session":"20261117-120000-ab12","sent":{"report":{"event":{"memory":{"name":"editor","kind":"removed","text":null}}}}}
+{"reply":"sent","session":"20261117-120000-ab12","sent":{"report":{"event":{"media":{"kind":"image","number":1,"sha256":"abababababababababababababababababababababababababababababababab","ext":"png","name":"screen.png","transcript":null,"frames":[]}}}}}
+{"reply":"sent","session":"20261117-120000-ab12","sent":{"report":{"event":{"media":{"kind":"video","number":1,"sha256":"cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd","ext":"mp4","name":"clip.mp4","transcript":"hello","frames":[{"at":0.0,"sha256":"efefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefef"},{"at":2.5,"sha256":"0101010101010101010101010101010101010101010101010101010101010101"}]}}}}}
+{"reply":"sent","session":"20261117-120000-ab12","sent":{"report":{"event":{"media":{"kind":"audio","number":2,"sha256":"2323232323232323232323232323232323232323232323232323232323232323","ext":"m4a","name":"voice.m4a","transcript":"привет","frames":[]}}}}}
+{"reply":"sent","session":"20261117-120000-ab12","sent":{"report":{"event":{"compact":{"summary":"the bridge is done","question":"what next?"}}}}}
+{"reply":"sent","session":"20261117-120000-ab12","sent":{"report":{"event":{"compact":{"summary":"s","question":null}}}}}
+{"reply":"sent","session":"20261117-120000-ab12","sent":{"report":{"event":{"command":{"line":"/status","failed":true,"output":"no server"}}}}}
+{"reply":"sent","session":"20261117-120000-ab12","sent":{"report":"prefill"}}
+{"reply":"sent","session":"20261117-120000-ab12","sent":{"report":{"thinking":"hm"}}}
+{"reply":"sent","session":"20261117-120000-ab12","sent":{"report":"thinking_done"}}
+{"reply":"sent","session":"20261117-120000-ab12","sent":{"report":"action_started"}}
+{"reply":"sent","session":"20261117-120000-ab12","sent":{"report":{"action_text":"{\"tool\":"}}}
+{"reply":"sent","session":"20261117-120000-ab12","sent":{"report":{"stirred":{"attempt":1,"max":3,"error":"not JSON"}}}}
+{"reply":"sent","session":"20261117-120000-ab12","sent":{"report":"compacting"}}
+{"reply":"sent","session":"20261117-120000-ab12","sent":{"report":"compacted"}}
+{"reply":"sent","session":"20261117-120000-ab12","sent":{"report":"compact_failed"}}
+{"reply":"sent","session":"20261117-120000-ab12","sent":{"report":{"context_used":5123}}}
+{"reply":"sent","session":"20261117-120000-ab12","sent":{"report":{"decoded":17}}}
+{"reply":"sent","session":"20261117-120000-ab12","sent":{"report":{"prompt_progress":{"total":6000,"cache":4000,"processed":1500,"time_ms":820}}}}
+{"reply":"sent","session":"20261117-120000-ab12","sent":{"report":{"prompt_read":{"tokens":2000,"ms":912.5}}}}
+{"reply":"sent","session":"20261117-120000-ab12","sent":{"report":{"step_started":{"state":"plan","prompt_sha256":"4545454545454545454545454545454545454545454545454545454545454545","prompt_tokens":6000,"think":true,"think_budget":2048,"action_budget":512,"context":32768,"stirred":false,"reasoning":"high"}}}}
+{"reply":"sent","session":"20261117-120000-ab12","sent":{"report":{"transition":{"from":"ready","to":"starting_server","event":"server_start","micros":1500,"violation":true}}}}
+{"reply":"sent","session":"20261117-120000-ab12","sent":{"report":{"transition":{"from":"starting_server","to":"transcribing","event":"transcribe","micros":1501,"violation":false}}}}
+{"reply":"sent","session":"20261117-120000-ab12","sent":{"report":{"transition":{"from":"transcribing","to":"prefill","event":"step_start","micros":1502,"violation":false}}}}
+{"reply":"sent","session":"20261117-120000-ab12","sent":{"report":{"transition":{"from":"prefill","to":"thinking","event":"first_thinking","micros":1503,"violation":false}}}}
+{"reply":"sent","session":"20261117-120000-ab12","sent":{"report":{"transition":{"from":"thinking","to":"writing","event":"first_text","micros":1504,"violation":false}}}}
+{"reply":"sent","session":"20261117-120000-ab12","sent":{"report":{"transition":{"from":"writing","to":{"running":"bash"},"event":{"tool_start":{"tool":"bash"}},"micros":1505,"violation":false}}}}
+{"reply":"sent","session":"20261117-120000-ab12","sent":{"report":{"transition":{"from":{"running":"bash"},"to":"compacting","event":{"tool_end":"ok"},"micros":1506,"violation":false}}}}
+{"reply":"sent","session":"20261117-120000-ab12","sent":{"report":{"transition":{"from":"compacting","to":{"retry":{"attempt":2,"max":3}},"event":"compact_start","micros":1507,"violation":false}}}}
+{"reply":"sent","session":"20261117-120000-ab12","sent":{"report":{"transition":{"from":{"retry":{"attempt":2,"max":3}},"to":"ready","event":"compacted","micros":1508,"violation":false}}}}
+{"reply":"sent","session":"20261117-120000-ab12","sent":{"report":{"transition":{"from":"ready","to":"starting_server","event":"compact_failed","micros":1509,"violation":false}}}}
+{"reply":"sent","session":"20261117-120000-ab12","sent":{"report":{"transition":{"from":"starting_server","to":"transcribing","event":"cut_off","micros":1510,"violation":false}}}}
+{"reply":"sent","session":"20261117-120000-ab12","sent":{"report":{"transition":{"from":"transcribing","to":"prefill","event":{"stir":{"attempt":1,"max":3}},"micros":1511,"violation":false}}}}
+{"reply":"sent","session":"20261117-120000-ab12","sent":{"report":{"transition":{"from":"prefill","to":"thinking","event":"answer","micros":1512,"violation":false}}}}
+{"reply":"sent","session":"20261117-120000-ab12","sent":{"report":{"transition":{"from":"thinking","to":"writing","event":{"stop":"interrupted"},"micros":1513,"violation":false}}}}
+{"reply":"sent","session":"20261117-120000-ab12","sent":{"report":{"transition":{"from":"writing","to":{"running":"bash"},"event":"failed","micros":1514,"violation":false}}}}
+{"reply":"sent","session":"20261117-120000-ab12","sent":{"report":{"transition":{"from":{"running":"bash"},"to":"compacting","event":"idle","micros":1515,"violation":false}}}}
+{"reply":"sent","session":"20261117-120000-ab12","sent":{"line":"llama-server: loading"}}
+{"reply":"sent","session":"20261117-120000-ab12","sent":{"context":32768}}
+{"reply":"sent","session":"20261117-120000-ab12","sent":{"stored":[1,0,2]}}
+{"reply":"sent","session":"20261117-120000-ab12","sent":"over"}
+{"reply":"done","session":"20261117-120000-ab12","done":{"turn":{"Ok":{"answer":"**Готово**"}},"why":null,"said":null,"session":{"id":"20261117-120000-ab12","name":"bridge","plane":"work","outputs":"/home/u/.local/share/agentLIBRE/p/outputs/20261117-120000-ab12","unfinished":null,"media":[1,0,2]}},"yours":true}
+{"reply":"done","session":"20261117-120000-ab12","done":{"turn":{"Ok":{"stopped":"interrupted"}},"why":"interrupted","said":null,"session":{"id":"20261117-120000-ab12","name":"bridge","plane":"work","outputs":"/home/u/.local/share/agentLIBRE/p/outputs/20261117-120000-ab12","unfinished":null,"media":[1,0,2]}},"yours":false}
+{"reply":"done","session":"20261117-120000-ab12","done":{"turn":{"Err":"the server did not answer"},"why":null,"said":null,"session":{"id":"20261117-120000-ab12","name":"bridge","plane":"work","outputs":"/home/u/.local/share/agentLIBRE/p/outputs/20261117-120000-ab12","unfinished":null,"media":[1,0,2]}},"yours":true}
+{"reply":"done","session":"20261117-120000-ab12","done":{"turn":null,"why":null,"said":{"Ok":{"lines":[{"output":"o"},{"notice":"n"},{"refusal":"r"},{"fault":"f"},{"pending":"p"}],"memory":{"name":"editor","kind":"added","text":"helix"},"content":"c","failed":false,"interrupted":true,"record_error":"e"}},"session":{"id":"20261117-120000-ab12","name":"bridge","plane":"work","outputs":"/home/u/.local/share/agentLIBRE/p/outputs/20261117-120000-ab12","unfinished":null,"media":[1,0,2]}},"yours":true}
+{"reply":"done","session":"20261117-120000-ab12","done":{"turn":null,"why":null,"said":{"Err":"no store"},"session":{"id":"","name":null,"plane":null,"outputs":"","unfinished":null,"media":[0,0,0]}},"yours":false}
+{"reply":"question","question":1,"session":"20261117-120000-ab12","ask":"yes","text":"restart? [y/N]"}
+{"reply":"question","question":2,"session":"20261117-120000-ab12","ask":"line","text":"the folder of the weights:"}
