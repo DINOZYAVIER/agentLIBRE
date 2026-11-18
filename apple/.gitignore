@@ -3,3 +3,5 @@
 *.xcodeproj/
 xcuserdata/
 DerivedData/
+iOS/Info.plist
+Watch/Info.plist

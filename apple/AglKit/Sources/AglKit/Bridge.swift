@@ -20,6 +20,9 @@ public enum BridgeError: Error, Equatable {
     /// The connection is closed, by the bridge (1008: a request off the
     /// allow-list, D21) or broken; `code` is the WebSocket's close code.
     case closed(code: Int, reason: String)
+    /// The bridge answered the upgrade with this HTTP status: 401, the
+    /// token is not (or no more) paired; 503, no daemon runs.
+    case rejected(status: Int)
     /// The certificate is not the paired one.
     case pinMismatch
     /// The daemon refused the request, in the client's language.
@@ -43,6 +46,9 @@ public final class Bridge: NSObject, @unchecked Sendable {
     private var waiting: CheckedContinuation<Reply, Error>?
     private var ended: BridgeError?
     private var pinFailed = false
+
+    /// Why the connection ended; `nil` while it is open.
+    public var ending: BridgeError? { locked { ended } }
 
     /// The largest message taken: a session's history is one.
     public static let maximumMessageSize = 64 * 1024 * 1024
@@ -184,6 +190,9 @@ public final class Bridge: NSObject, @unchecked Sendable {
     private func closedError() -> BridgeError {
         locked {
             if pinFailed { return .pinMismatch }
+            if let http = task?.response as? HTTPURLResponse, http.statusCode != 101 {
+                return .rejected(status: http.statusCode)
+            }
             let code = task?.closeCode.rawValue ?? 0
             let reason = task?.closeReason.map { String(decoding: $0, as: UTF8.self) } ?? ""
             return .closed(code: code, reason: reason)

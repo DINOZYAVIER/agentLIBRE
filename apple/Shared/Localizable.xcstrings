@@ -1,0 +1,496 @@
+{
+  "sourceLanguage": "en",
+  "version": "1.0",
+  "strings": {
+    "An unexpected reply: %@": {
+      "localizations": {
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Неочікувана відповідь: %@"
+          }
+        }
+      }
+    },
+    "Answer": {
+      "localizations": {
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Відповісти"
+          }
+        }
+      }
+    },
+    "Calls: %lld · %@": {
+      "localizations": {
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Виклики: %lld · %@"
+          }
+        }
+      }
+    },
+    "Connected": {
+      "localizations": {
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "З'єднано"
+          }
+        }
+      }
+    },
+    "Forget this computer": {
+      "localizations": {
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Забути цей комп'ютер"
+          }
+        }
+      }
+    },
+    "Message": {
+      "localizations": {
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Повідомлення"
+          }
+        }
+      }
+    },
+    "No": {
+      "localizations": {
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ні"
+          }
+        }
+      }
+    },
+    "No agl daemon runs on the computer.": {
+      "localizations": {
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "На комп'ютері не запущено демон agl."
+          }
+        }
+      }
+    },
+    "No answer": {
+      "localizations": {
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Без відповіді"
+          }
+        }
+      }
+    },
+    "No session is open on the computer.": {
+      "localizations": {
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "На комп'ютері не відкрито жодної сесії."
+          }
+        }
+      }
+    },
+    "Not connected.": {
+      "localizations": {
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Немає з'єднання."
+          }
+        }
+      }
+    },
+    "Nothing was heard.": {
+      "localizations": {
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Нічого не почуто."
+          }
+        }
+      }
+    },
+    "OK": {
+      "localizations": {
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "OK"
+          }
+        }
+      }
+    },
+    "Offline": {
+      "localizations": {
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Немає з'єднання"
+          }
+        }
+      }
+    },
+    "Open a session on the iPhone first.": {
+      "localizations": {
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Спершу відкрий сесію на iPhone."
+          }
+        }
+      }
+    },
+    "Pair the iPhone with agl bridge pair first.": {
+      "localizations": {
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Спершу спар iPhone через agl bridge pair."
+          }
+        }
+      }
+    },
+    "Pair with your computer": {
+      "localizations": {
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Спарити з комп'ютером"
+          }
+        }
+      }
+    },
+    "Record a voice message": {
+      "localizations": {
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Записати голосове повідомлення"
+          }
+        }
+      }
+    },
+    "Refresh": {
+      "localizations": {
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Оновити"
+          }
+        }
+      }
+    },
+    "Run agl bridge pair <name> on the computer and point the camera at its QR code.": {
+      "localizations": {
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Запусти agl bridge pair <name> на комп'ютері й наведи камеру на його QR-код."
+          }
+        }
+      }
+    },
+    "Send": {
+      "localizations": {
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Надіслати"
+          }
+        }
+      }
+    },
+    "Sent to the iPhone": {
+      "localizations": {
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Надіслано на iPhone"
+          }
+        }
+      }
+    },
+    "Sessions": {
+      "localizations": {
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Сесії"
+          }
+        }
+      }
+    },
+    "Speak": {
+      "localizations": {
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Говорити"
+          }
+        }
+      }
+    },
+    "Stop": {
+      "localizations": {
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Зупинити"
+          }
+        }
+      }
+    },
+    "Stop recording": {
+      "localizations": {
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Зупинити запис"
+          }
+        }
+      }
+    },
+    "The bridge cannot be reached.": {
+      "localizations": {
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Міст недоступний."
+          }
+        }
+      }
+    },
+    "The bridge does not know this iPhone: pair it again.": {
+      "localizations": {
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Міст не знає цього iPhone: спар його знову."
+          }
+        }
+      }
+    },
+    "The bridge refused a request.": {
+      "localizations": {
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Міст відхилив запит."
+          }
+        }
+      }
+    },
+    "The bridge refused the connection (HTTP %lld).": {
+      "localizations": {
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Міст відхилив з'єднання (HTTP %lld)."
+          }
+        }
+      }
+    },
+    "The bridge's certificate is not the paired one.": {
+      "localizations": {
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Сертифікат моста не той, з яким спарено."
+          }
+        }
+      }
+    },
+    "The connection closed: %@.": {
+      "localizations": {
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "З'єднання закрито: %@."
+          }
+        }
+      }
+    },
+    "The iPhone cannot be reached.": {
+      "localizations": {
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "iPhone недоступний."
+          }
+        }
+      }
+    },
+    "Thinking…": {
+      "localizations": {
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Думає…"
+          }
+        }
+      }
+    },
+    "This QR code is not agl's pairing.": {
+      "localizations": {
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Цей QR-код не від agl bridge pair."
+          }
+        }
+      }
+    },
+    "This iPhone cannot read QR codes with its camera.": {
+      "localizations": {
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Цей iPhone не може читати QR-коди камерою."
+          }
+        }
+      }
+    },
+    "Try again": {
+      "localizations": {
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Спробувати ще"
+          }
+        }
+      }
+    },
+    "Yes": {
+      "localizations": {
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Так"
+          }
+        }
+      }
+    },
+    "Your answer": {
+      "localizations": {
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Твоя відповідь"
+          }
+        }
+      }
+    },
+    "a generation was cut off at its token budget": {
+      "localizations": {
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "генерацію обрізано на межі її бюджету токенів"
+          }
+        }
+      }
+    },
+    "a server error": {
+      "localizations": {
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "помилка сервера"
+          }
+        }
+      }
+    },
+    "agl may not use the microphone.": {
+      "localizations": {
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "agl не має доступу до мікрофона."
+          }
+        }
+      }
+    },
+    "agl may not use the microphone: allow it in Settings.": {
+      "localizations": {
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "agl не має доступу до мікрофона: дозволь його в Параметрах."
+          }
+        }
+      }
+    },
+    "interrupted": {
+      "localizations": {
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "перервано"
+          }
+        }
+      }
+    },
+    "stopped": {
+      "localizations": {
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "зупинено"
+          }
+        }
+      }
+    },
+    "stopped: %@": {
+      "localizations": {
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "зупинено: %@"
+          }
+        }
+      }
+    },
+    "the context is full": {
+      "localizations": {
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "контекст заповнено"
+          }
+        }
+      }
+    },
+    "the step limit": {
+      "localizations": {
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ліміт кроків"
+          }
+        }
+      }
+    },
+    "the stir limit": {
+      "localizations": {
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ліміт перемішувань"
+          }
+        }
+      }
+    }
+  }
+}
