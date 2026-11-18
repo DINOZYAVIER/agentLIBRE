@@ -1,4 +1,4 @@
-# The iOS app (AGL-083, D12), for xcodegen on the Mac:
+# The iOS app and the watch app (AGL-083, D12), for xcodegen on the Mac:
 #
 #   AGL_BUNDLE_ID=<your.bundle.id> AGL_TEAM=<your team id> xcodegen
 #
@@ -9,6 +9,7 @@ name: Agl
 options:
   deploymentTarget:
     iOS: "17.0"
+    watchOS: "10.0"
   developmentLanguage: en
 settings:
   base:
@@ -31,6 +32,7 @@ targets:
       - Shared
     dependencies:
       - package: AglKit
+      - target: AglWatch
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: ${AGL_BUNDLE_ID}
@@ -46,3 +48,21 @@ targets:
         NSCameraUsageDescription: The camera reads the QR code of agl bridge pair.
         NSMicrophoneUsageDescription: The microphone records a voice message for the agent.
         NSLocalNetworkUsageDescription: agl reaches the bridge on your computer.
+  AglWatch:
+    type: application
+    platform: watchOS
+    sources:
+      - Watch
+      - Shared
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: ${AGL_BUNDLE_ID}.watchkitapp
+        GENERATE_INFOPLIST_FILE: NO
+    info:
+      path: Watch/Info.plist
+      properties:
+        CFBundleDisplayName: agl
+        CFBundleLocalizations: [en, uk]
+        WKApplication: true
+        WKCompanionAppBundleIdentifier: ${AGL_BUNDLE_ID}
+        NSMicrophoneUsageDescription: The microphone records a voice message for the agent.
