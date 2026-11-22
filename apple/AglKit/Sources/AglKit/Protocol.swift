@@ -496,7 +496,7 @@ public enum Event: Equatable, Sendable, Codable {
     case user(String)
     case state(String)
     case thinking(String)
-    case call(text: String?, call: ToolCall)
+    case call(text: String?, call: ToolCall, summary: String?)
     case result(id: String, outcome: Outcome, content: String)
     case forge(name: String, kind: ForgeKind, section: String?)
     case answer(String)
@@ -516,7 +516,7 @@ public enum Event: Equatable, Sendable, Codable {
         case "thinking": self = .thinking(try v.value())
         case "call":
             let f = try v.fields()
-            self = .call(text: try f.opt("text"), call: try f.get("call"))
+            self = .call(text: try f.opt("text"), call: try f.get("call"), summary: try f.opt("summary"))
         case "result":
             let f = try v.fields()
             self = .result(id: try f.get("id"), outcome: try f.get("outcome"), content: try f.get("content"))
@@ -546,8 +546,10 @@ public enum Event: Equatable, Sendable, Codable {
         case let .user(text): try encoder.newtype("user", text)
         case let .state(state): try encoder.newtype("state", state)
         case let .thinking(text): try encoder.newtype("thinking", text)
-        case let .call(text, call):
-            try encoder.fields("call") { try $0.opt(text, "text"); try $0.put(call, "call") }
+        case let .call(text, call, summary):
+            try encoder.fields("call") {
+                try $0.opt(text, "text"); try $0.put(call, "call"); try $0.opt(summary, "summary")
+            }
         case let .result(id, outcome, content):
             try encoder.fields("result") {
                 try $0.put(id, "id"); try $0.put(outcome, "outcome"); try $0.put(content, "content")

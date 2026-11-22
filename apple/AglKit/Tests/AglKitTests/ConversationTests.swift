@@ -11,9 +11,9 @@ final class ConversationTests: XCTestCase {
     func testThePastFoldsTheCallsBetweenTexts() {
         let conversation = Conversation(history: [
             .user("what is here?"),
-            .call(text: "let me look", call: call("c1", "ls\n-la")),
+            .call(text: "let me look", call: call("c1", "ls\n-la"), summary: "ls"),
             .result(id: "c1", outcome: .fail, content: "no\n"),
-            .call(text: nil, call: call("c2", "pwd")),
+            .call(text: nil, call: call("c2", "pwd"), summary: "pwd"),
             .answer("two files"),
             .stop(.interrupted),
             .stop(.stepLimit),
@@ -41,10 +41,10 @@ final class ConversationTests: XCTestCase {
     func testTheTextBeforeACallIsItsText() {
         var conversation = Conversation()
         conversation.sent(.report(.actionText("  ")))
-        conversation.sent(.report(.event(.call(text: nil, call: call("c1", "ls")))))
+        conversation.sent(.report(.event(.call(text: nil, call: call("c1", "ls"), summary: "ls"))))
         XCTAssertEqual(conversation.rows.map(\.who), [.steps])
         conversation.sent(.report(.actionText("loo")))
-        conversation.sent(.report(.event(.call(text: "look", call: call("c2", "pwd")))))
+        conversation.sent(.report(.event(.call(text: "look", call: call("c2", "pwd"), summary: "pwd"))))
         XCTAssertEqual(conversation.rows.map(\.who), [.steps, .agent, .steps])
         XCTAssertEqual(conversation.rows[1].text, "look")
     }
@@ -63,7 +63,7 @@ final class ConversationTests: XCTestCase {
 
     func testALongArgumentIsCut() {
         let long = String(repeating: "x", count: 100)
-        XCTAssertEqual(Conversation.argument(call("c", long)).count, Conversation.argumentChars)
+        XCTAssertEqual(Conversation.cut(long).count, Conversation.argumentChars)
         let lines = (1...30).map(String.init).joined(separator: "\n")
         XCTAssertEqual(Conversation.output(lines).split(separator: "\n").count, Conversation.outputLines + 1)
     }

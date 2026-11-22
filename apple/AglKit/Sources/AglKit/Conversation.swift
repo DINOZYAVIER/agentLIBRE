@@ -37,7 +37,7 @@ public struct Conversation: Equatable, Sendable {
     /// A call of the agent's: its line, and its output once it came.
     public struct Step: Equatable, Sendable, Identifiable {
         public let id: String
-        /// The tool and the first line of its first text argument.
+        /// The tool and the summary the wire carries (AGL-121, D52).
         public var tool: String
         public var argument: String
         /// The output's first lines, and whether the call failed.
@@ -63,11 +63,11 @@ public struct Conversation: Equatable, Sendable {
             switch event {
             case let .user(text): push(.you, text)
             case let .answer(text): push(.agent, text)
-            case let .call(text, call):
+            case let .call(text, call, summary):
                 if let text, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     push(.agent, text)
                 }
-                self.call(call)
+                self.call(call, summary)
             case let .stop(reason) where reason != .interrupted:
                 push(.note(.stoppedFor(reason, why: nil)), "")
             case .cutOff: push(.note(.cutOff), "")
@@ -111,7 +111,7 @@ public struct Conversation: Equatable, Sendable {
                 streaming = at
             }
             rows[at].text += piece
-        case let .event(.call(text, call)):
+        case let .event(.call(text, call, summary)):
             // What was written before the call is its text.
             let at = streaming
             streaming = nil
@@ -124,7 +124,7 @@ public struct Conversation: Equatable, Sendable {
             } else if let text, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 push(.agent, text)
             }
-            self.call(call)
+            self.call(call, summary)
         case let .event(.answer(text)):
             if let at = streaming {
                 rows[at].text = text
@@ -163,10 +163,11 @@ public struct Conversation: Equatable, Sendable {
 
     /// A call: a step of the last row of steps, or of a new one after the
     /// agent's text.
-    private mutating func call(_ call: ToolCall) {
+    private mutating func call(_ call: ToolCall, _ summary: String?) {
         if rows.last?.who != .steps { push(.steps, "") }
         rows[rows.count - 1].steps.append(Step(
-            id: call.id, tool: call.name, argument: Conversation.argument(call), output: nil, failed: false))
+            id: call.id, tool: call.name, argument: Conversation.cut(summary ?? ""),
+            output: nil, failed: false))
     }
 
     /// A call's output, on its step.
@@ -180,16 +181,9 @@ public struct Conversation: Equatable, Sendable {
         }
     }
 
-    /// The first line of a call's first text argument, cut to
-    /// `argumentChars`.
-    static func argument(_ call: ToolCall) -> String {
-        let first = call.args.lazy.compactMap { arg -> String? in
-            if case let .text(text) = arg.value {
-                return String(text.split(separator: "\n", omittingEmptySubsequences: false).first ?? "")
-                    .trimmingCharacters(in: .whitespaces)
-            }
-            return nil
-        }.first ?? ""
+    /// A summary, trimmed and cut to `argumentChars`.
+    static func cut(_ text: String) -> String {
+        let first = text.trimmingCharacters(in: .whitespaces)
         guard first.count > argumentChars else { return first }
         return String(first.prefix(argumentChars - 1)).trimmingCharacters(in: .whitespaces) + "…"
     }
