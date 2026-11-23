@@ -211,6 +211,8 @@ func noteText(_ note: Conversation.Note) -> String {
         return String(localized: "a generation was cut off at its token budget")
     case let .error(text):
         return text
+    case let .wake(flow, text):
+        return String(localized: "wake from `\(flow)`: \(text)")
     }
 }
 

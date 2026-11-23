@@ -494,6 +494,9 @@ public enum Report: Equatable, Sendable, Codable {
 /// An event of a session: what `history` gives and a turn reports.
 public enum Event: Equatable, Sendable, Codable {
     case user(String)
+    /// A flow's wake delivered to this session (AGL-121, D44, D55): the
+    /// flow that woke and the line it sent.
+    case wake(flow: String, text: String)
     case state(String)
     case thinking(String)
     case call(text: String?, call: ToolCall, summary: String?)
@@ -512,6 +515,9 @@ public enum Event: Equatable, Sendable, Codable {
         let v = try Outside(from: decoder)
         switch v.tag {
         case "user": self = .user(try v.value())
+        case "wake":
+            let f = try v.fields()
+            self = .wake(flow: try f.get("flow"), text: try f.get("text"))
         case "state": self = .state(try v.value())
         case "thinking": self = .thinking(try v.value())
         case "call":
@@ -544,6 +550,8 @@ public enum Event: Equatable, Sendable, Codable {
     public func encode(to encoder: Encoder) throws {
         switch self {
         case let .user(text): try encoder.newtype("user", text)
+        case let .wake(flow, text):
+            try encoder.fields("wake") { try $0.put(flow, "flow"); try $0.put(text, "text") }
         case let .state(state): try encoder.newtype("state", state)
         case let .thinking(text): try encoder.newtype("thinking", text)
         case let .call(text, call, summary):

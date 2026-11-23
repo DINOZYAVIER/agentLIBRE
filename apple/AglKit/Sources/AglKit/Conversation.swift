@@ -25,6 +25,9 @@ public struct Conversation: Equatable, Sendable {
         case cutOff
         /// An error, a refusal: in the client's language already.
         case error(String)
+        /// A flow's wake delivered to this session (AGL-121, D55): who
+        /// woke it, and the line.
+        case wake(flow: String, text: String)
     }
 
     public struct Row: Equatable, Sendable, Identifiable {
@@ -62,6 +65,7 @@ public struct Conversation: Equatable, Sendable {
         for event in events {
             switch event {
             case let .user(text): push(.you, text)
+            case let .wake(flow, text): push(.note(.wake(flow: flow, text: text)), "")
             case let .answer(text): push(.agent, text)
             case let .call(text, call, summary):
                 if let text, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {

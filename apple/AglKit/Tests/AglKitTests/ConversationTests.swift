@@ -61,6 +61,17 @@ final class ConversationTests: XCTestCase {
         ])
     }
 
+    func testAWakeIsANoteOfItsFlow() throws {
+        let event = try Wire.decode(Event.self, from: #"{"wake":{"flow":"relaunch","text":"it is up"}}"#)
+        XCTAssertEqual(event, .wake(flow: "relaunch", text: "it is up"))
+        XCTAssertEqual(try Wire.encode(event), #"{"wake":{"flow":"relaunch","text":"it is up"}}"#)
+        let conversation = Conversation(history: [
+            .wake(flow: "relaunch", text: "it is up"),
+            .answer("back now"),
+        ])
+        XCTAssertEqual(conversation.rows.map(\.who), [.note(.wake(flow: "relaunch", text: "it is up")), .agent])
+    }
+
     func testALongArgumentIsCut() {
         let long = String(repeating: "x", count: 100)
         XCTAssertEqual(Conversation.cut(long).count, Conversation.argumentChars)
