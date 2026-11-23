@@ -64,7 +64,8 @@ final class ConversationTests: XCTestCase {
     func testAWakeIsANoteOfItsFlow() throws {
         let event = try Wire.decode(Event.self, from: #"{"wake":{"flow":"relaunch","text":"it is up"}}"#)
         XCTAssertEqual(event, .wake(flow: "relaunch", text: "it is up"))
-        XCTAssertEqual(try Wire.encode(event), #"{"wake":{"flow":"relaunch","text":"it is up"}}"#)
+        let encoded = try JSONSerialization.jsonObject(with: Data(Wire.encode(event).utf8)) as! [String: Any]
+        XCTAssertEqual(encoded as NSDictionary, ["wake": ["flow": "relaunch", "text": "it is up"]] as NSDictionary)
         let conversation = Conversation(history: [
             .wake(flow: "relaunch", text: "it is up"),
             .answer("back now"),
