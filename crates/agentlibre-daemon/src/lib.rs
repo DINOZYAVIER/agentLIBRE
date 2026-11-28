@@ -288,6 +288,15 @@ enum Said {
     Unanswered,
 }
 
+/// Who sent each command that waits for its end, in their order (D12):
+/// a message keeps its text, so that the run's entry of it at a step gap
+/// can be told to its sender alone (AGL-141, D3).
+struct Origin {
+    client: u64,
+    /// The message of a `Say`; no other command has one.
+    text: Option<String>,
+}
+
 /// A session's run in the daemon.
 struct Entry {
     commands: Sender<Command>,
@@ -296,8 +305,7 @@ struct Entry {
     /// The clients that opened it (D12) and those that follow it (D3).
     holders: HashSet<u64>,
     subscribers: HashSet<u64>,
-    /// Who sent each command that waits for its end, in their order (D12).
-    origins: VecDeque<u64>,
+    origins: VecDeque<Origin>,
     busy: bool,
     asking: Arc<Asking>,
     /// When it was last held or last had something to do (AGL-125, D6).
@@ -482,6 +490,85 @@ mod tests {
                         let reply = format!(
                             "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
                             body.len()
+                        );
+                        if stream.write_all(reply.as_bytes()).is_err() {
+                            return;
+                        }
+                    }
+                });
+            }
+        });
+        url
+    }
+
+    /// A llama-server of two steps, for the step-gap test (AGL-141): the
+    /// action of the first is a call answered after 300 ms, of the next an
+    /// answer; a turn on it ends by itself. Its url.
+    pub(super) fn stepping_server() -> String {
+        use std::io::{BufRead, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        thread::spawn(move || {
+            let call = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { continue };
+                let call = std::sync::Arc::clone(&call);
+                thread::spawn(move || {
+                    let mut lines = BufReader::new(stream.try_clone().unwrap());
+                    loop {
+                        let mut first = String::new();
+                        if lines.read_line(&mut first).unwrap_or(0) == 0 {
+                            return;
+                        }
+                        // The headers to their end, and the body with them.
+                        let mut length = 0usize;
+                        loop {
+                            let mut line = String::new();
+                            if lines.read_line(&mut line).unwrap_or(0) == 0 {
+                                return;
+                            }
+                            if line == "\r\n" {
+                                break;
+                            }
+                            if let Some(rest) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                                length = rest.trim().parse().unwrap_or(0);
+                            }
+                            line.clear();
+                        }
+                        let mut body = vec![0u8; length];
+                        if length != 0 && std::io::Read::read_exact(&mut lines, &mut body).is_err() {
+                            return;
+                        }
+                        let out = match first.split_whitespace().nth(1).unwrap_or_default() {
+                            "/health" => r#"{"status":"ok"}"#.to_owned(),
+                            "/props" => {
+                                r#"{"default_generation_settings":{"n_ctx":16384},"chat_template":""}"#.to_owned()
+                            }
+                            "/apply-template" => r#"{"prompt":"P"}"#.to_owned(),
+                            "/tokenize" => r#"{"tokens":[1,2,3]}"#.to_owned(),
+                            _ => {
+                                thread::sleep(Duration::from_millis(300));
+                                // The action of a step speaks under a
+                                // grammar: the first gives the call, the
+                                // next the answer; a thinking says its hm.
+                                let text =
+                                    if String::from_utf8_lossy(&body).contains("\"grammar\"") {
+                                        if call.swap(false, std::sync::atomic::Ordering::SeqCst) {
+                                            "<tool_call>\\n<function=bash>\\n<parameter=command>\\ntrue\\n</parameter>\\n</function>\\n</tool_call>"
+                                        } else {
+                                            "Done."
+                                        }
+                                    } else {
+                                        "hm"
+                                    };
+                                format!(
+                                    "data: {{\"content\":\"{text}\"}}\n\ndata: {{\"content\":\"\",\"stop\":true}}\n\n"
+                                )
+                            }
+                        };
+                        let reply = format!(
+                            "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\n\r\n{out}",
+                            out.len()
                         );
                         if stream.write_all(reply.as_bytes()).is_err() {
                             return;

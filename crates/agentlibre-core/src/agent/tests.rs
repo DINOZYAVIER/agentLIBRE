@@ -424,6 +424,7 @@ fn agent_searching<'a>(
         memory: &NoMemory,
         about: None,
         flows: None,
+        feed: None,
     }
 }
 

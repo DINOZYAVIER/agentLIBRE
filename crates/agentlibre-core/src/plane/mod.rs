@@ -50,7 +50,7 @@ pub use flow::{FLOW_FILE, FlowDecl, FlowFile};
 pub use past::Past;
 pub use store::{PLANE_FILE, PlaneFile};
 
-pub use thread::{Command, Done, Handle, Parts, Sent, SessionView};
+pub use thread::{Command, Done, Handle, Parts, Queue, Sent, SessionView};
 
 /// What a surface gives a turn on the run (AGL-067): where the reports go,
 /// and the few things it shows of the turn's start.
@@ -280,6 +280,9 @@ pub struct Run {
     /// `flow` tool asks it — the one driver the CLI asks. None outside a
     /// plane; the daemon sets it on the run when it opens its plane (D38).
     pub flows: Option<flow::holder::Holder>,
+    /// The commands' queue the run reads (AGL-141, D1): the thread takes
+    /// it at `start`; a step gap takes its messages while a turn runs.
+    pub queue: Queue,
 }
 
 impl Run {
@@ -547,6 +550,7 @@ impl Run {
             about,
             stop,
             flows,
+            queue: Queue::default(),
         };
         Ok(Opened {
             run,
@@ -591,6 +595,7 @@ impl Run {
             memory: &*self.memory,
             about: self.about.as_deref(),
             flows: self.flows.clone(),
+            feed: Some(&mut self.queue),
         }
     }
 

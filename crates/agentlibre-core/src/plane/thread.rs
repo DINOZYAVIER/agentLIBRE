@@ -1,9 +1,11 @@
 //! A run on a thread of its own (AGL-075, D7): a surface holds a [`Handle`]
 //! that sends the run its [`Command`]s and takes what it [`Sent`] by a
-//! channel, the shape of a socket. A command sent while a turn runs waits
+//! channel, the shape of a socket. A message sent while a turn runs enters
+//! it at the next step gap (AGL-141, D1); a command of another kind waits
 //! for the turn's end. A turn is stopped by the run's stop, which the handle
 //! holds too.
 
+use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, Sender};
@@ -59,6 +61,59 @@ pub enum Command {
     /// lines and its phases are sent, then the context as `Context`; a
     /// server that fails ends the command with its error in `said`.
     Start,
+}
+
+/// The commands' queue of a run, read on the run's thread (AGL-141, D1):
+/// between turns the run takes it whole; while a turn runs its step gaps
+/// take the messages that came, and the other commands wait for the end.
+#[derive(Default)]
+pub struct Queue {
+    /// The channel the commands come on; none before the run takes it.
+    inbox: Option<Receiver<Command>>,
+    /// What a step gap took that the turn does not take: the run takes it
+    /// first when the turn is over, before the channel again.
+    waiting: VecDeque<Command>,
+}
+
+impl Queue {
+    /// The command the run takes next: what a gap left, else the channel;
+    /// `None` when its senders are gone.
+    pub fn next_command(&mut self) -> Option<Command> {
+        self.waiting.pop_front().or_else(|| self.inbox.as_mut()?.recv().ok())
+    }
+
+    /// The step gap's take (D1, D3): the channel drained, then its leading
+    /// messages — every message sent during the turn enters at this one
+    /// gap; a wake, a slash command and the rest wait. A stop asked before
+    /// the gap outranks them: the turn does not look (D4).
+    pub fn arrived(&mut self) -> Vec<(String, Vec<Pending>)> {
+        if crate::stop::requested() {
+            return Vec::new();
+        }
+        self.drain();
+        let mut came = Vec::new();
+        while matches!(self.waiting.front(), Some(Command::Say { observer: None, .. })) {
+            let Some(Command::Say { message, attached, .. }) = self.waiting.pop_front() else {
+                break;
+            };
+            came.push((message, attached));
+        }
+        came
+    }
+
+    fn drain(&mut self) {
+        if let Some(inbox) = &self.inbox {
+            while let Ok(command) = inbox.try_recv() {
+                self.waiting.push_back(command);
+            }
+        }
+    }
+}
+
+impl crate::agent::Feed for Queue {
+    fn arrived(&mut self) -> Vec<(String, Vec<Pending>)> {
+        Queue::arrived(self)
+    }
 }
 
 /// What a run sends while it takes a command, and at its end.
@@ -154,6 +209,12 @@ impl Handle {
     /// What the run sent next; `None` when its thread is gone.
     pub fn recv(&self) -> Option<Sent> {
         self.sent.as_ref()?.recv().ok()
+    }
+
+    /// What the run sent next, waiting no longer than `at`; `None` when
+    /// nothing came and its thread lives still.
+    pub fn recv_timeout(&self, at: std::time::Duration) -> Option<Sent> {
+        self.sent.as_ref()?.recv_timeout(at).ok()
     }
 
     /// The handle taken apart.
@@ -254,7 +315,10 @@ impl Run {
     }
 
     fn serve(mut self, inbox: Receiver<Command>, outbox: Sender<Sent>) {
-        for command in inbox {
+        // The run reads its commands through the queue: a step gap takes
+        // its messages while a turn runs (AGL-141, D1).
+        self.queue.inbox = Some(inbox);
+        while let Some(command) = self.queue.next_command() {
             // `/new` leaves a session untapped.
             if self.session.tap.is_none() {
                 let outbox = outbox.clone();
@@ -392,7 +456,8 @@ mod tests {
     use std::time::{Duration, Instant};
 
     use super::*;
-    use crate::backend::{Backend, Generated, Prompt, Request};
+    use crate::agent::Sink;
+    use crate::backend::{Backend, Generated, Prompt, Request, Stepped};
     use crate::engine::{Autostart, Others};
     use agentlibre_common::testutil::TempDir;
     use crate::function::Function;
@@ -413,6 +478,9 @@ mod tests {
         stopped: AtomicBool,
         /// It says it loads to the first ask of its health.
         loading: AtomicBool,
+        /// The scripted steps of the step-gap test (AGL-141): a call, then
+        /// an answer; the hold keeps a step thinking.
+        scripted: AtomicBool,
     }
 
     impl Backend for Fake {
@@ -450,6 +518,45 @@ mod tests {
 
         fn count_tokens(&self, text: &str) -> Result<usize, Error> {
             Ok(text.len())
+        }
+
+        fn step(
+            &self,
+            input: &crate::backend::StepInput<'_>,
+            sink: &mut dyn Sink,
+        ) -> crate::backend::Step {
+            if !self.scripted.load(Ordering::SeqCst) {
+                return crate::backend::completion_step(self, input, sink);
+            }
+            // As the servers' streams do: the stop is asked before every read.
+            loop {
+                if crate::stop::requested() {
+                    return crate::backend::Step {
+                        stepped: Err(Error::Common(
+                            agentlibre_common::error::Error::Interrupted,
+                        )),
+                        log: crate::backend::StepLog::default(),
+                    };
+                }
+                if !self.hold.load(Ordering::SeqCst) {
+                    break;
+                }
+                thread::sleep(Duration::from_millis(5));
+            }
+            let call = self.calls.fetch_add(1, Ordering::SeqCst);
+            let stepped = if call == 0 {
+                Ok(Stepped::Action(crate::action::Action::Call {
+                    text: None,
+                    tool: "bash".into(),
+                    args: vec![("command".into(), crate::action::Value::Text("true".into()))],
+                }))
+            } else {
+                Ok(Stepped::Action(crate::action::Action::Answer("Done.".into())))
+            };
+            crate::backend::Step {
+                stepped,
+                log: crate::backend::StepLog::default(),
+            }
         }
 
         fn context_size(&self) -> Result<usize, Error> {
@@ -525,6 +632,7 @@ mod tests {
             }),
             about: None,
             stop: Stop::new(),
+            queue: Queue::default(),
         }
     }
 
@@ -700,11 +808,20 @@ mod tests {
 
     #[test]
     fn a_message_sent_while_a_turn_runs_waits_for_its_end() {
+        // A turn of one step has no gap past its first: a message that
+        // comes after it waits for the turn's end and opens one of its own.
         let dir = TempDir::new();
         let fake = Arc::new(Fake::default());
         fake.hold.store(true, Ordering::SeqCst);
         let handle = run(&dir, fake.clone()).start();
-        assert!(handle.send(say("first")) && handle.send(say("second")));
+        assert!(handle.send(say("first")));
+        // Past the first step's gap: the message cannot enter this turn.
+        loop {
+            if matches!(handle.recv(), Some(Sent::Report(Report::Prefill))) {
+                break;
+            }
+        }
+        assert!(handle.send(say("second")));
         let release = {
             let fake = fake.clone();
             thread::spawn(move || {
@@ -731,5 +848,83 @@ mod tests {
         release.join().unwrap();
         assert!(started.elapsed() >= Duration::from_millis(40));
         assert_eq!(ends, [vec!["first".to_owned()], vec!["first".into(), "second".into()]]);
+    }
+
+    #[test]
+    fn a_message_sent_while_a_turn_runs_enters_at_the_next_gap() {
+        // AGL-141, D1, D3: a turn of two steps — a call, an answer. The
+        // second message comes while the first step thinks; it stands in
+        // the record after the call's result, and the answer goes on with
+        // it. No second turn comes: the message has none of its own.
+        let dir = TempDir::new();
+        let fake = Arc::new(Fake::default());
+        fake.hold.store(true, Ordering::SeqCst);
+        fake.scripted.store(true, Ordering::SeqCst);
+        let handle = run(&dir, fake.clone()).start();
+        assert!(handle.send(say("first")));
+        // The first step begins its thinking: the message goes now, and
+        // the step ends only after it came.
+        let mut waiting = false;
+        let mut reports = Vec::new();
+        let first = loop {
+            match handle.recv().unwrap() {
+                Sent::Report(Report::Prefill) if !waiting => {
+                    assert!(handle.send(say("second")));
+                    waiting = true;
+                    thread::sleep(Duration::from_millis(50));
+                    fake.hold.store(false, Ordering::SeqCst);
+                }
+                Sent::Report(Report::Event(event)) => reports.push(match event {
+                    Event::User(_) => "user",
+                    Event::State(_) => "state",
+                    Event::Call { .. } => "call",
+                    Event::Result { .. } => "result",
+                    Event::Answer(_) => "answer",
+                    _ => "other",
+                }),
+                Sent::Done(done) => break done,
+                _ => {}
+            }
+        };
+        assert!(matches!(first.turn, Some(Ok(TurnEnd::Answer(_)))));
+        // The gap's entry: after the result, before the answer of the same turn.
+        assert_eq!(reports, ["user", "state", "call", "result", "user", "answer"]);
+        assert!(handle.recv_timeout(Duration::from_millis(100)).is_none(), "no turn of its own");
+    }
+
+    #[test]
+    fn a_stop_before_the_gap_outranks_a_waiting_message() {
+        // AGL-141, D4: Ctrl+Enter stops; the message waits for its own turn.
+        let dir = TempDir::new();
+        let fake = Arc::new(Fake::default());
+        fake.hold.store(true, Ordering::SeqCst);
+        fake.scripted.store(true, Ordering::SeqCst);
+        let handle = run(&dir, fake.clone()).start();
+        assert!(handle.send(say("first")));
+        loop {
+            if matches!(handle.recv(), Some(Sent::Report(Report::Prefill))) {
+                break;
+            }
+        }
+        assert!(handle.send(say("second")));
+        handle.stop().request();
+        fake.hold.store(false, Ordering::SeqCst);
+        let first = loop {
+            if let Sent::Done(done) = handle.recv().unwrap() {
+                break done;
+            }
+        };
+        assert!(matches!(
+            first.turn,
+            Some(Ok(TurnEnd::Stopped(StopReason::Interrupted)))
+        ));
+        assert!(!first.session.events.iter().any(|e| matches!(e, Event::User(t) if t == "second")));
+        // The message stands in the inbox: its own turn follows the stop.
+        let second = loop {
+            if let Sent::Done(done) = handle.recv().unwrap() {
+                break done;
+            }
+        };
+        assert!(matches!(second.turn, Some(Ok(TurnEnd::Answer(_)))));
     }
 }

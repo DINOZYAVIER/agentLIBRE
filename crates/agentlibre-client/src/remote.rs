@@ -206,6 +206,16 @@ impl Remote {
                     *self.session.lock().unwrap_or_else(|e| e.into_inner()) = done.session.id.clone();
                     return Ok(done);
                 }
+                // AGL-141, D3: the message entered a turn that was already
+                // running; it has no turn of its own and no `Done` comes.
+                Reply::Entered { session: of } if of == session => {
+                    return Ok(proto::Done {
+                        turn: None,
+                        why: None,
+                        said: None,
+                        session: proto::SessionView { id: session, ..Default::default() },
+                    });
+                }
                 reply => self.unasked(&session, reply, each),
             }
         }

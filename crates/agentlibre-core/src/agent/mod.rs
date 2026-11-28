@@ -80,6 +80,15 @@ impl<F: FnMut(Report)> Sink for F {
     }
 }
 
+/// What a run offers its turn between the steps (AGL-141, D1): the
+/// messages the human sent while a step ran, which enter at the next gap,
+/// before the next thinking; the other commands wait for the turn's end.
+pub trait Feed {
+    /// The messages that came since the last gap, in the order they came,
+    /// each with the media its placeholders name.
+    fn arrived(&mut self) -> Vec<(String, Vec<agentlibre_common::media::Pending>)>;
+}
+
 /// How a turn ended.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum TurnEnd {
@@ -132,6 +141,10 @@ pub struct Agent<'a> {
     /// The daemon's holder of the plane's flows, which the `flow` tool asks;
     /// none outside a plane (AGL-118, D2, D17).
     pub flows: Option<crate::plane::flow::holder::Holder>,
+    /// The run's inbox of messages that came while the turn ran (AGL-141,
+    /// D1); `None` where no other message can come — the REPL, a run of
+    /// one request, the tests.
+    pub feed: Option<&'a mut dyn Feed>,
 }
 
 impl Agent<'_> {
@@ -244,6 +257,27 @@ impl Agent<'_> {
         machine: &mut Machine<'_, State>,
         report: &mut Reports<'_>,
     ) -> Result<Option<TurnEnd>, Error> {
+        // A message that came while the turn ran enters at this gap,
+        // before the next thinking (AGL-141, D1, D3); the inbox's own
+        // order yields to a stop asked first (D4).
+        let came = self.feed.as_mut().map_or_else(Vec::new, |feed| feed.arrived());
+        for (message, attached) in came {
+            // Its media are stored as a turn's are; the lines of the
+            // store stand in the record (AGL-103, D2).
+            let mut lines = Vec::new();
+            crate::attach::store(
+                self.session,
+                attached,
+                &message,
+                self.backend,
+                self.whisper,
+                &mut |line| lines.push(line.to_owned()),
+            )?;
+            for line in lines {
+                let _ = self.session.append(Event::System { text: line, failed: false });
+            }
+            self.record(Event::User(message), report)?;
+        }
         report.send(Report::Prefill);
         let function = self.function;
         let format = &function.format;

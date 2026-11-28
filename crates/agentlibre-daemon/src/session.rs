@@ -43,9 +43,15 @@ impl Daemon {
             .get_mut(session)
             .ok_or_else(|| Error::NoSession { id: session.into() })?;
         let command = make(entry);
+        // A message keeps its text on the way (AGL-141, D3): the run's
+        // entry of it at a step gap is told by this text alone.
+        let text = match &command {
+            Command::Say { message, .. } => Some(message.clone()),
+            _ => None,
+        };
         entry.commands.send(command).map_err(|_| Error::Core(CoreError::PlaneGone))?;
         entry.busy |= busy;
-        entry.origins.push_back(client);
+        entry.origins.push_back(Origin { client, text });
         if answer && let Some(client) = state.clients.get(&client) {
             write(&client.out, &Reply::Ok);
         }
@@ -291,12 +297,33 @@ impl Daemon {
         let mut next = id.to_owned();
         let mut origin = None;
         let mut turn_ended = false;
-        let sender = entry.origins.front().copied();
+        let sender = entry.origins.front().map(|origin| origin.client);
+        // AGL-141, D3: a message that entered the turn that runs did it at
+        // a step gap, while an earlier command's turn held the queue; its
+        // sender hears `entered`, and does not draw the message again. The
+        // queue's first message begins its own turn and enters by no gap.
+        let mut entered = None;
+        if let Sent::Report(
+            agentlibre_core::agent::Report::Event(agentlibre_core::session::Event::User(text)),
+        ) = &item
+            && let Some(at) = entry
+                .origins
+                .iter()
+                .skip(1)
+                .position(|o| o.text.as_deref() == Some(text.as_str()))
+        {
+            let gone = entry.origins.remove(at + 1).expect("the origin");
+            entry.busy = !entry.origins.is_empty();
+            entered = Some(gone.client);
+        }
+        // The one who drew an entered message is its sender, not the
+        // queue's first (AGL-141, D3).
+        let sender = entered.or(sender);
         entry.past.take(&item);
         let message = match item {
             Sent::Done(done) => {
                 turn_ended = true;
-                origin = entry.origins.pop_front();
+                origin = entry.origins.pop_front().map(|origin| origin.client);
                 entry.busy = !entry.origins.is_empty();
                 entry.last = Instant::now();
                 let done = *done;
@@ -344,6 +371,13 @@ impl Daemon {
                 },
             };
             write(&to.out, &reply);
+        }
+        // AGL-141, D3: to the sender of a message that entered the running
+        // turn, the news of the entry; no `Done` — the turn goes on.
+        if let Some(client) = entered
+            && let Some(to) = state.clients.get(&client)
+        {
+            write(&to.out, &Reply::Entered { session: id.to_owned() });
         }
         // A turn of the run ended: its flows look again at what they wait
         // for (D18) — a review's verdict asks through the next poke — and
@@ -655,6 +689,66 @@ mod tests {
             } = reply
             {
                 return;
+            }
+        }
+    }
+
+    #[test]
+    fn a_message_sent_while_a_turn_runs_enters_it_and_its_sender_hears_entered() {
+        // AGL-141, D3, D5: a second client's message, sent while the first
+        // client's turn runs, enters that turn at its next gap; its sender
+        // hears `entered` and no `Done` of its own, and the first client
+        // sees the message told before the turn's end.
+        let dir = TempDir::new();
+        let (paths, socket) = crate::tests::daemon(&dir);
+        let project = dir.0.join("project");
+        std::fs::create_dir_all(&project).unwrap();
+        std::fs::write(
+            paths.config.join("settings.nix"),
+            format!(
+                r#"{{ agl, ... }}: {{ function = "fixture-minimal"; server.llama = {{ url = "{}"; external = true; }}; }}"#,
+                crate::tests::stepping_server()
+            ),
+        )
+        .unwrap();
+        let (mut first, _) = Client::new(&socket, proto::VERSION);
+        let Reply::Opened(opened) = first.ask(&open(&project, None)) else {
+            panic!("not opened")
+        };
+        let id = opened.session.id;
+        proto::send(&mut first.out, &say(&id, "first")).unwrap();
+        until_step(&mut first);
+        // The step thinks; the second client's message comes now.
+        let (mut second, _) = Client::new(&socket, proto::VERSION);
+        proto::send(&mut second.out, &say(&id, "second")).unwrap();
+        let Reply::Ok = second.next() else { panic!("no ok") };
+        // The first client: the entered message is told, then the turn ends.
+        let mut told = Vec::new();
+        let done = loop {
+            match first.next() {
+                Reply::Sent {
+                    sent: proto::Sent::Report(proto::Report::Event(proto::Event::User(text))),
+                    ..
+                } => told.push(text),
+                Reply::Done { done, yours, session } => {
+                    assert!(yours && session == id, "{done:?}");
+                    break done;
+                }
+                Reply::Refused { error } => panic!("refused: {error}"),
+                _ => {}
+            }
+        };
+        assert_eq!(told, ["second"]);
+        assert!(matches!(done.turn, Some(Ok(_))), "{done:?}");
+        // The second client: `entered`, with no `Done` before it.
+        loop {
+            match second.next() {
+                Reply::Entered { session } => {
+                    assert_eq!(session, id);
+                    break;
+                }
+                Reply::Sent { .. } => {}
+                other => panic!("not entered: {other:?}"),
             }
         }
     }

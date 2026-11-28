@@ -169,7 +169,7 @@ impl Daemon {
             entry.busy = true;
             // Of no client, and in its place among the commands that wait
             // for their end (D12).
-            entry.origins.push_back(NO_CLIENT);
+            entry.origins.push_back(Origin { client: NO_CLIENT, text: None });
             // The pair of D22: the end of this session's turn is the flow's
             // `turn.end`, no other's.
             state

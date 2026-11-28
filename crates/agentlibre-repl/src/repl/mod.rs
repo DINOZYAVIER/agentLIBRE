@@ -1698,14 +1698,20 @@ pub fn run(setup: Setup) -> Result<End, Error> {
                     break;
                 };
                 let mut failed = None;
-                match done.turn.expect("a message's turn") {
-                    Ok(TurnEnd::Answer(_)) => {}
-                    Ok(TurnEnd::Stopped(StopReason::Interrupted)) => {
-                        presenter
-                            .show_notice(tr!(lang, m::INTERRUPTED_CLEARED), Role::StatusPending);
+                // AGL-141, D3: a message entered into a turn another
+                // client holds has no turn of its own; nothing to tell.
+                if let Some(turn) = done.turn {
+                    match turn {
+                        Ok(TurnEnd::Answer(_)) => {}
+                        Ok(TurnEnd::Stopped(StopReason::Interrupted)) => {
+                            presenter.show_notice(
+                                tr!(lang, m::INTERRUPTED_CLEARED),
+                                Role::StatusPending,
+                            );
+                        }
+                        Ok(TurnEnd::Stopped(_)) => failed = done.why,
+                        Err(text) => failed = Some(text),
                     }
-                    Ok(TurnEnd::Stopped(_)) => failed = done.why,
-                    Err(text) => failed = Some(text),
                 }
                 let mut inner = control.lock();
                 inner.running = false;

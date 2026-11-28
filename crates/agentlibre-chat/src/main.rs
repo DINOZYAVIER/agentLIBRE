@@ -44,8 +44,10 @@ agentLIBRE's chat: a window on a session of agl daemon, in the current
 directory, as agl opens one; the sessions of the directory are at its left.
 The daemon is started when none runs.
 
-Keys of the field: Enter sends, Shift+Enter breaks a line; / opens the menu
-of the commands, the arrows pick one, Enter takes it; Up at the first line
+Keys of the field: Enter sends, Shift+Enter breaks a line; a message sent
+while a turn runs enters it at the next gap, Ctrl+Enter stops the turn and
+sends at once; / opens the menu of the commands, the arrows pick one, Enter
+takes it; Up at the first line
 recalls the messages sent; Ctrl-R records the microphone and sends the text,
 Alt-R puts it in the line; Ctrl-V attaches a picture or files; Escape stops
 the turn. The row under the field says the Function, the context used and
@@ -66,7 +68,9 @@ const HELP_UK: &str = "\
 Чат agentLIBRE: вікно на сесію agl daemon у поточній теці, як її відкриває
 agl; сесії теки зліва. Демон запускається, коли жоден не працює.
 
-Клавіші поля: Enter надсилає, Shift+Enter переносить рядок; / відкриває меню
+Клавіші поля: Enter надсилає, Shift+Enter переносить рядок; повідомлення,
+надіслане під час ходу, увійде до нього на наступному кроці; Ctrl+Enter
+зупиняє хід і надсилає відразу; / відкриває меню
 команд, стрілки вибирають, Enter бере; Up на першому рядку повертає надіслані
 повідомлення; Ctrl-R записує мікрофон і надсилає текст, Alt-R ставить його в
 рядок; Ctrl-V прикріплює картинку чи файли; Escape зупиняє хід. Рядок під
@@ -685,6 +689,8 @@ fn build(out: &Arc<Client>, state: State) -> Ui {
         let stop = stop.clone();
         ui.on_cancel(stop);
     }
+    // Ctrl+Enter takes the stop too (AGL-141, D4).
+    let stop_now = stop.clone();
     let answer = {
         let out = Arc::clone(out);
         move |yes: bool| {
@@ -1090,6 +1096,8 @@ fn build(out: &Arc<Client>, state: State) -> Ui {
             },
         );
         let submit = submit.clone();
+        // Ctrl+Enter sends what the field holds (AGL-141, D4).
+        let submit_now = submit.clone();
         let field = cx.area(
             "prompt",
             "Message",
@@ -1147,6 +1155,17 @@ fn build(out: &Arc<Client>, state: State) -> Ui {
         let take = pick.clone();
         let press = press.clone();
         cx.on_field_key(field, move |key| {
+            // Ctrl+Enter: now. The turn that runs stops, and what the
+            // field holds goes at once (AGL-141, D4).
+            if let KeyInput::Press { key: Key::Enter, ctrl: true, .. } = key.input {
+                stop_now();
+                menu_open.set(false);
+                let text = prompt.get();
+                if !text.trim().is_empty() {
+                    submit_now(text);
+                }
+                return true;
+            }
             // Ctrl-R and Alt-R dictate (D2).
             if let KeyInput::Shortcut { letter: 'r', ctrl, alt, .. } = key.input
                 && (ctrl || alt)

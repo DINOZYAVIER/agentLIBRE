@@ -215,6 +215,13 @@ pub enum Reply {
         done: Done,
         yours: bool,
     },
+    /// A `Say` that came while a turn ran entered it at the next step gap
+    /// (AGL-141, D1, D3): the message has no turn of its own, so the
+    /// client that sent it hears this instead of a `Done`; the turn's
+    /// `Done` comes to its own sender at the turn's end.
+    Entered {
+        session: String,
+    },
     /// A plane's question to the client that opened it (D11).
     Question {
         question: u64,
