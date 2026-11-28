@@ -1,6 +1,7 @@
 //! Sessions: an append-only JSONL log of a conversation that can be
 //! resumed (D30, D31, D36, D49, D104-D108, D139-D141).
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::fs::{self, DirBuilder, File, OpenOptions};
 use std::io::{self, BufRead, Read, Write};
@@ -13,7 +14,7 @@ use serde_json::{Map, Value as Json, json};
 use agentlibre_common::clock::utc_now;
 
 use crate::action::{Outcome, Value};
-use crate::backend::{Message, ToolCall};
+use crate::backend::{Message, RUNTIME_PREFIX, ToolCall};
 use crate::error::Error;
 use error::{Error as SessionError, NameProblem};
 use crate::media::{self, Frame, Media};
@@ -767,7 +768,9 @@ impl Session {
     /// The conversation for the chat template, without the system prompt:
     /// the last summary as a runtime message, then what followed it
     /// (D139, D141). Thinking that no call or answer followed is left
-    /// out.
+    /// out. A result, an answer and the text of a call are escaped as
+    /// [`escape_boundaries`] on the way: only the runtime's own rendering
+    /// may carry a turn boundary (AGL-143, D2).
     pub fn history(&self) -> Vec<Message> {
         let mut messages = Vec::new();
         let mut thinking = None;
@@ -792,16 +795,16 @@ impl Session {
                 Event::Thinking(text) => thinking = Some(text.clone()),
                 Event::Call { text, call } => messages.push(Message::Assistant {
                     thinking: thinking.take(),
-                    text: text.clone(),
+                    text: text.as_ref().map(|text| escape_boundaries(text).into_owned()),
                     call: Some(call.clone()),
                 }),
                 Event::Result { id, content, .. } => messages.push(Message::Tool {
                     id: id.clone(),
-                    content: content.clone(),
+                    content: escape_boundaries(content).into_owned(),
                 }),
                 Event::Answer(text) => messages.push(Message::Assistant {
                     thinking: thinking.take(),
-                    text: Some(text.clone()),
+                    text: Some(escape_boundaries(text).into_owned()),
                     call: None,
                 }),
                 Event::CutOff(cut) => {
@@ -1342,6 +1345,46 @@ pub fn event_from_json(json: &Json) -> Option<Event> {
 /// AGL-009); in the stirred mode it says how much of the budget the
 /// thinking took (AGL-043 F8). The prefix is added where the message is
 /// rendered.
+/// A line that opens a role boundary: one opening, after any indentation,
+/// with a role word and a colon, or carrying the runtime's prefix. What a
+/// model writes or a tool prints is no turn boundary: on the way to the
+/// template such a line is escaped, so that only the runtime's own
+/// rendering can open one (AGL-143, D2).
+fn boundary_line(line: &str) -> bool {
+    let word = line.trim_start().to_ascii_lowercase();
+    ["system", "user", "assistant", "tool"]
+        .iter()
+        .any(|role| word.starts_with(&format!("{role}:")))
+}
+
+/// Escapes the turn boundaries of `text`: the first colon of a line that
+/// opens with a role word becomes a fullwidth one, and a runtime prefix
+/// inside the text grows a space, enough to break both patterns and little
+/// else. Idempotent; the session keeps the text as it was (AGL-143, D1, D2).
+pub fn escape_boundaries(text: &str) -> Cow<'_, str> {
+    let clean = |line: &str| -> Option<String> {
+        if boundary_line(line) {
+            Some(line.replacen(':', "\u{ff1a}", 1))
+        } else if line.contains(RUNTIME_PREFIX) {
+            Some(line.replacen(RUNTIME_PREFIX, "[ agentLIBRE runtime]", 1))
+        } else {
+            None
+        }
+    };
+    if text.lines().any(|line| clean(line).is_some()) {
+        let mut out = text
+            .lines()
+            .map(|line| clean(line).unwrap_or_else(|| line.to_owned()))
+            .collect::<Vec<_>>()
+            .join("\n");
+        if text.ends_with('\n') {
+            out.push('\n');
+        }
+        return Cow::Owned(out);
+    }
+    Cow::Borrowed(text)
+}
+
 fn cut_off_notice(cut: &CutOff) -> String {
     let CutOff {
         limit,
