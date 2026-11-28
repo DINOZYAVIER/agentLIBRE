@@ -1,7 +1,10 @@
 # The RDNA3 fork of Strata on one RX 7900 XTX (AGL-086, AGL-089): its 1-GPU
 # settings of the UD-IQ4_XS (rdna3/configs/iq4-1gpu.json at 8b01b0c8) with what
 # AGL-086 measured on a 62 GB machine whose desktop is on the card: no draft
-# vocabulary subset of its own (D6), no conversation cache (D7), 2 GB of VRAM
+# vocabulary subset of its own (D6), an 8 GiB conversation cache (AGL-144,
+# over AGL-086 D7: with it off two alternating sessions re-prefilled each
+# other every turn; the engine's own min-free guard skips parking when RAM is
+# tight), 2 GB of VRAM
 # kept (the desktop), 44 GiB of experts in RAM (the engine takes all the free
 # RAM else) and the prompt read in chunks of 16384 tokens (AGL-089 D26: with 47
 # and 32768 an 84K prompt read ~4 GB from the drive and left 2 GiB of RAM; with
@@ -26,7 +29,7 @@
     "--ple-row-cache"
     "1048576"
     "--conversation-cache-mib"
-    "0"
+    "8192"
     "--conversation-cache-slots"
     "8"
     "--kv-resident"
