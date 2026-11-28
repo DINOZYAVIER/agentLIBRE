@@ -1512,13 +1512,17 @@ Forge (сховище артефактів робочої області, agentL
 
     /// The keys of the interactive session (D120).
     pub const KEYS: Msg = Msg {
-        en: "Enter sends; Shift-Enter or Alt-Enter adds a line; Up/Down walk the history; \
+        en: "Enter sends; a message sent while a turn runs enters it at the next gap, \
+             Ctrl-Enter stops the turn and sends at once; Shift-Enter or Alt-Enter adds a line; \
+             Up/Down walk the history; \
              Ctrl-V attaches the clipboard; Ctrl-R records the voice and writes what is said \
              (Ctrl-R again stops, Escape cancels); \
              Ctrl-C stops the turn (or clears the line, or quits when it is empty); \
              Ctrl-D quits; Ctrl-O reads the session, Ctrl-F browses the functions \
              (while a mode stands, the mouse selects only with Shift)",
-        uk: "Enter надсилає; Shift-Enter або Alt-Enter додає рядок; Вгору/Вниз — історія; \
+        uk: "Enter надсилає; повідомлення, надіслане під час ходу, увійде до нього на \
+             наступному кроці, Ctrl-Enter зупиняє хід і надсилає відразу; \
+             Shift-Enter або Alt-Enter додає рядок; Вгору/Вниз — історія; \
              Ctrl-V прикріплює буфер обміну; Ctrl-R записує голос і вписує сказане \
              (ще раз Ctrl-R зупиняє, Escape скасовує); \
              Ctrl-C зупиняє хід (або очищає рядок, або виходить, якщо він порожній); \

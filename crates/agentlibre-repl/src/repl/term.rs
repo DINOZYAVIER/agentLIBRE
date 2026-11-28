@@ -13,6 +13,11 @@ pub enum Key {
     Enter,
     /// Shift-Enter, Alt-Enter or Ctrl-J: a new line in the message (D117).
     Newline,
+    /// Ctrl-Enter: stops the turn that runs and sends what the field holds
+    /// at once (AGL-141, D4). Only a terminal that speaks the kitty
+    /// keyboard protocol tells it from Enter; elsewhere Ctrl-Enter is
+    /// Enter's `\r` and cannot be known apart.
+    CtrlEnter,
     Backspace,
     Delete,
     Left,
@@ -311,7 +316,7 @@ fn kitty_key(code: u32, mask: u32) -> Option<Key> {
     let ctrl = mask & CTRL != 0;
     Some(match code {
         13 | 57414 if shift || alt => Key::Newline,
-        13 | 57414 if ctrl => Key::Newline,
+        13 | 57414 if ctrl => Key::CtrlEnter,
         13 | 57414 => Key::Enter,
         27 => Key::Escape,
         9 if shift => Key::BackTab,
@@ -612,6 +617,8 @@ mod tests {
         assert_eq!(keys(b"\x1b[13;2u"), [Key::Newline]);
         assert_eq!(keys(b"\x1b[13u"), [Key::Enter]);
         assert_eq!(keys(b"\x1b[13;3u"), [Key::Newline]);
+        // AGL-141, D4: Ctrl-Enter is its own key, the stop-and-send.
+        assert_eq!(keys(b"\x1b[13;5u"), [Key::CtrlEnter]);
         assert_eq!(keys(b"\x1b[99;5u"), [Key::Ctrl('c')]);
         assert_eq!(keys(b"\x1b[100;5u"), [Key::Ctrl('d')]);
         assert_eq!(keys(b"\x1b[27u"), [Key::Escape]);

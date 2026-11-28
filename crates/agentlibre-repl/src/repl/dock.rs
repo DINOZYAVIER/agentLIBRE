@@ -218,6 +218,18 @@ impl Dock {
         state.redraw("");
     }
 
+    /// Takes the text of the input, remembers it as sent and empties the
+    /// field: Ctrl-Enter sends what the field holds while a turn runs
+    /// (AGL-141, D4).
+    pub fn take_input(&self) -> String {
+        let mut state = self.lock();
+        let text = state.editor.buffer().to_owned();
+        state.editor.remember(&text);
+        state.editor.clear();
+        state.redraw("");
+        text
+    }
+
     pub fn input_is_empty(&self) -> bool {
         self.lock().editor.is_empty()
     }

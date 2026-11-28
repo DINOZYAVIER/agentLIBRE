@@ -154,6 +154,9 @@ impl Editor {
                 self.delete();
             }
             Key::Ctrl('c') => return Outcome::Interrupt,
+            // Ctrl-Enter: the caller stops the turn and sends the field
+            // itself (AGL-141, D4); the editor says nothing.
+            Key::CtrlEnter => {}
             Key::BackTab | Key::Ctrl(_) | Key::Alt(_) => {}
             // The arrows and the wheel of the inspect mode say nothing to
             // the input.

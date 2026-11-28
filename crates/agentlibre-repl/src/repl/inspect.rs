@@ -654,6 +654,17 @@ pub fn run(
                 keys.paste();
                 continue;
             }
+            // Ctrl-Enter: now, as at the plain prompt (AGL-141, D4): the
+            // turn stops, what the field holds goes, and the mode leaves.
+            if key == Key::CtrlEnter {
+                keys.interrupt();
+                let text = dock.take_input();
+                if !text.trim().is_empty() {
+                    submit = Some(text);
+                }
+                open = false;
+                break;
+            }
             match inspect.key(key.clone()) {
                 Mode::Exit => {
                     open = false;

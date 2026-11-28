@@ -890,6 +890,20 @@ impl Input {
             }
             return;
         }
+        if key == Key::CtrlEnter {
+            // Ctrl-Enter: now. The turn that runs stops, and what the field
+            // holds goes at once (AGL-141, D4). A terminal that does not
+            // speak the kitty protocol sends Enter's `\r` and never reaches
+            // here.
+            let text = self.dock.take_input();
+            if self.control.lock().busy() {
+                self.interrupt(true);
+            }
+            if !text.trim().is_empty() {
+                self.submitted(text);
+            }
+            return;
+        }
         match self.dock.key(key) {
             Outcome::Edited => {}
             Outcome::Submit(message) => self.submitted(message),
@@ -2660,7 +2674,11 @@ mod tests {
         assert!(f.output().contains("/quit"));
         assert!(f.output().contains("/think    the reasoning level"));
         assert!(f.output().contains("/compact  replace the history"));
-        assert!(f.output().contains("Shift-Enter"));
+        // The keys line is one long line and the test dock is 40 columns:
+        // only its first row prints whole, so the whole of it is checked in
+        // the text itself (AGL-116, AGL-141 D4).
+        assert!(f.output().contains("Enter sends"));
+        assert!(help_text(Lang::En, true).contains("Ctrl-Enter"));
         f.type_text("/status");
         f.input.key(Key::Enter);
         assert!(f.output().contains("session: s1"));
@@ -2786,6 +2804,27 @@ mod tests {
         // A second Ctrl-C during the same turn leaves at once (D120).
         f.input.key(Key::Ctrl('c'));
         assert_eq!(f.exits.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn ctrl_enter_stops_the_turn_and_sends_at_once() {
+        let f = fixture();
+        f.inner().running = true;
+        f.inner().queue.push_back("later".into());
+        f.type_text("now");
+        f.input.key(Key::CtrlEnter);
+        // The turn that runs stops (D4)…
+        assert_eq!(f.stops.load(Ordering::SeqCst), 1);
+        // …and what the field held goes at once, the field being emptied.
+        let queued: Vec<String> = f.inner().queue.iter().map(|q| q.text.clone()).collect();
+        assert_eq!(queued, ["now"]);
+        assert!(f.input.dock.input_is_empty());
+        // Idle with an empty field it says nothing: no stop, no quit.
+        let f = fixture();
+        f.input.key(Key::CtrlEnter);
+        assert_eq!(f.stops.load(Ordering::SeqCst), 0);
+        assert_eq!(f.exits.load(Ordering::SeqCst), 0);
+        assert!(!f.inner().requests.quit());
     }
 
     #[test]
