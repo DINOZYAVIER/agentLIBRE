@@ -223,8 +223,16 @@ enum Program {
 /// PATH names it. `/proc/self/exe` names the build that is dying, so it
 /// is never the one; without an argv at all there is no program.
 pub fn resume_program() -> Option<OsString> {
-    let argv0 = std::env::args_os().next()?;
-    Some(if Path::new(&argv0).is_absolute() {
+    program_of(std::env::args_os().next())
+}
+
+/// The word to name a program by: an absolute argv[0] only while that
+/// file stands (AGL-147, D1). A switch ages the store path it named and
+/// the GC burns it, and then the PATH's `agl` is the one that answers
+/// (AGL-149, D5); a word without a path was the PATH's from the start.
+fn program_of(argv0: Option<OsString>) -> Option<OsString> {
+    let argv0 = argv0?;
+    Some(if Path::new(&argv0).is_absolute() && Path::new(&argv0).exists() {
         argv0
     } else {
         "agl".into()
@@ -347,6 +355,23 @@ mod tests {
         let argv0 = std::env::args_os().next().unwrap();
         assert!(Path::new(&argv0).is_absolute());
         assert_eq!(resume_program().unwrap(), argv0);
+    }
+
+    /// A burned store path names nothing: the PATH's `agl` takes it, so a
+    /// switch that aged this build leaves a program to name (AGL-149, D5).
+    #[test]
+    fn a_burned_program_falls_to_the_path() {
+        assert_eq!(
+            program_of(Some("/nix/store/gone-build/bin/agl".into())).unwrap(),
+            "agl"
+        );
+        // A word without a path was the PATH's from the start, and no argv
+        // at all is no program.
+        assert_eq!(program_of(Some("./target/debug/agl".into())).unwrap(), "agl");
+        assert_eq!(program_of(None), None);
+        // A path that stands is itself, wherever it lives.
+        let here: OsString = std::env::current_exe().unwrap().into();
+        assert_eq!(program_of(Some(here.clone())).unwrap(), here);
     }
 
     /// The marker `systemctl --user cat` prints before a unit's text, and
