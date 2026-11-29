@@ -38,6 +38,8 @@ You can change the Function in your workspace-specific or global `settings.nix` 
 
 agl uses HTTP to connect to an inference engine, whether it's llama.cpp or Strata. If nothing answers at the address, agl starts a new server itself, with the arguments of the Function. The server that agl started by itself closes once no loaded session uses it: a session that nobody holds is unloaded after 15 minutes with nothing to do (`session_idle`).
 
+When a turn stops because the engine failed, the daemon waits and sends `continue` by itself; it gives up after a few tries in a row, and any word of yours or a stop cancels the wait. Both are yours to change: `continue_on_error = { after = 15; max = 3; };`.
+
 In the case of llama.cpp, agl builds a grammar from the state the agent is in and sends it with the request. It helps ensure that the model does what the state allows. Tool calls are more likely to be valid this way.
 
 Strata has no grammar. agl checks the structure of the reply after it is generated and asks the model again, up to a specified number of times (`max_stirs` in a Function).

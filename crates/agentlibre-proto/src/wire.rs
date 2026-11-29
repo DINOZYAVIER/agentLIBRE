@@ -133,6 +133,9 @@ pub enum Report {
     Transition(Transition),
     /// The run's inbox holds this many messages (AGL-145, D7).
     Inbox(usize),
+    /// The auto continue waits this many seconds, or 0 takes the countdown
+    /// away (AGL-142, D4).
+    Auto(u32),
 }
 
 /// An event of a session (the core's `Event`).

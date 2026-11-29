@@ -108,6 +108,8 @@ struct State {
     editor: Editor,
     activity: Phase,
     queued: usize,
+    /// The auto continue's countdown in seconds, 0 when none stands (AGL-142, D4).
+    auto: u32,
     /// The inbox panel: whether it is open, which message the focus holds
     /// and whether that one is read whole (AGL-145, D2, D3, D4).
     panel: Panel,
@@ -155,6 +157,7 @@ impl Dock {
                 editor,
                 activity: Phase::Ready,
                 queued: 0,
+                auto: 0,
                 panel: Panel::default(),
                 inbox: Vec::new(),
                 live: Vec::new(),
@@ -267,6 +270,14 @@ impl Dock {
     pub fn set_queued(&self, queued: usize) {
         let mut state = self.lock();
         state.queued = queued;
+        state.redraw("");
+    }
+
+    /// The auto continue's countdown, told by the daemon (AGL-142, D4);
+    /// `0` takes the row's words away.
+    pub fn set_auto(&self, secs: u32) {
+        let mut state = self.lock();
+        state.auto = secs;
         state.redraw("");
     }
 
@@ -643,6 +654,9 @@ impl State {
         if self.queued > 0 {
             label.push_str(&format!(" · {}", tr!(lang, m::QUEUED, n = self.queued)));
         }
+        if self.auto > 0 {
+            label.push_str(&format!(" · {}", tr!(lang, m::AUTO_IN, n = self.auto)));
+        }
         if let Some(speed) = self.speed {
             label.push_str(&format!(" · {}", texts::speed(speed, lang)));
         }
@@ -839,6 +853,16 @@ mod tests {
 
     fn pad(text: &str, columns: usize) -> String {
         format!("{text}{}", " ".repeat(columns - width(text)))
+    }
+
+    #[test]
+    fn the_countdown_of_the_auto_continue_stands_on_the_activity_row() {
+        // AGL-142, D4: the wait's words, and `0` takes them away.
+        let (dock, _) = dock(30, 20);
+        dock.set_auto(15);
+        assert_eq!(dock.lock().layout().rows[0], "Ready · continue in 15s".to_string());
+        dock.set_auto(0);
+        assert_eq!(dock.lock().layout().rows[0], "Ready".to_string());
     }
 
     #[test]

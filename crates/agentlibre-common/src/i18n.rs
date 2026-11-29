@@ -1335,6 +1335,11 @@ Forge (сховище артефактів робочої області, agentL
         en: "queued {n}",
         uk: "у черзі {n}",
     };
+    /// The auto continue's countdown in the feed (AGL-142, D4).
+    pub const AUTO_IN: Msg = Msg {
+        en: "continue in {n}s",
+        uk: "продовження через {n} с",
+    };
     /// The lines of the inbox panel that stand above its window (AGL-145, D3).
     pub const INBOX_MORE: Msg = Msg {
         en: "  +{n} more",

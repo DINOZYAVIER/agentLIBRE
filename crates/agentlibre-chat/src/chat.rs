@@ -31,6 +31,9 @@ pub struct Dock {
     pub used: Option<usize>,
     /// The phase of the turn, from `Report::Transition`.
     pub phase: Phase,
+    /// The auto continue's countdown in seconds, 0 when none stands
+    /// (AGL-142, D4), from `Report::Auto`.
+    pub auto: u32,
     /// When the phase began: its time is what has gone since.
     since: Option<Instant>,
     /// The recent pieces of what is being decoded, within the second of
@@ -45,6 +48,7 @@ impl Default for Dock {
             context: None,
             used: None,
             phase: Phase::Ready,
+            auto: 0,
             since: None,
             pieces: Window::default(),
         }
@@ -59,10 +63,15 @@ impl Dock {
             Phase::Running(tool) => tool.as_str(),
             _ => "",
         };
-        match records::phase_label(self.phase.name(), tool, lang) {
+        let mut label = match records::phase_label(self.phase.name(), tool, lang) {
             Some(label) => label,
             None => tr!(lang, m::READY).to_string(),
+        };
+        // AGL-142, D4: the auto continue's countdown rides the same row.
+        if self.auto > 0 {
+            label.push_str(&format!(" \u{b7} {}", tr!(lang, m::AUTO_IN, n = self.auto)));
         }
+        label
     }
 
     /// How long the phase has lasted (AGL-139, D1).
@@ -280,6 +289,8 @@ impl Chat {
                     self.dock.piece();
                 }
                 Report::ContextUsed(tokens) => self.dock.used = Some(*tokens),
+                // AGL-142, D4: the wait's countdown, 0 takes it away.
+                Report::Auto(secs) => self.dock.auto = *secs,
                 Report::Decoded(tokens) => self.decoded(*tokens),
                 Report::Transition(transition) => self.transition(transition),
                 Report::Event(event) => {
@@ -464,6 +475,16 @@ mod tests {
         // The row under the field says the phase the last transition gave.
         assert_eq!(chat.dock().phase, Phase::Ready);
         assert!(chat.dock().speed().is_none());
+    }
+
+    #[test]
+    fn the_countdown_of_the_auto_continue_rides_the_row() {
+        // AGL-142, D4: the wait's words under the field, and `0` clears them.
+        let mut chat = Chat::new(Lang::En);
+        chat.sent(&Sent::Report(Report::Auto(15)));
+        assert_eq!(chat.dock().phase_label(Lang::En), "Ready \u{b7} continue in 15s");
+        chat.sent(&Sent::Report(Report::Auto(0)));
+        assert_eq!(chat.dock().phase_label(Lang::En), "Ready");
     }
 
     fn opened(function: &str, context: Option<usize>) -> Opened {

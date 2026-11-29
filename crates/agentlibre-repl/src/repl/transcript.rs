@@ -570,6 +570,8 @@ impl Presenter {
             Report::Transition(transition) => self.transition(&transition),
             // The inbox's count rides the dock's row, not the transcript.
             Report::Inbox(_) => {}
+            // The auto continue's countdown too (AGL-142, D4).
+            Report::Auto(_) => {}
             Report::Event(_)
             | Report::Prefill
             | Report::ActionStarted

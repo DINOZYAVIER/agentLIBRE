@@ -230,8 +230,10 @@ impl Agent<'_> {
     }
 
     /// The backend errors that stop the turn as the server's failure
-    /// (AGL-135, D1, D5): the list `run_turn` and the phase's end share.
-    pub(crate) fn server_failure(error: &Error) -> bool {
+    /// (AGL-135, D1, D5): the list `run_turn` and the phase's end share;
+    /// public for the daemon's auto continue, which waits on these alone
+    /// (AGL-142, D2).
+    pub fn server_failure(error: &Error) -> bool {
         matches!(
             error,
             Error::Backend(

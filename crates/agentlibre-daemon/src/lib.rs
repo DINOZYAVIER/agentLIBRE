@@ -474,6 +474,22 @@ mod tests {
                 }
             }
         }
+
+        /// Whether nothing comes within `ms`: what the daemon does not send
+        /// stands as evidence (AGL-142, D3's ceiling).
+        pub(super) fn quiet(&mut self, ms: u64) -> bool {
+            self.out
+                .set_read_timeout(Some(Duration::from_millis(ms)))
+                .unwrap();
+            let quiet = matches!(
+                self.lines.read::<Reply>(),
+                Err(error) if matches!(error.kind(), std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock)
+            );
+            self.out
+                .set_read_timeout(Some(Duration::from_secs(60)))
+                .unwrap();
+            quiet
+        }
     }
 
     /// A llama-server that is ready and answers no request of a step: a turn
@@ -519,7 +535,51 @@ mod tests {
         url
     }
 
-    /// A llama-server of two steps, for the step-gap test (AGL-141): the
+    /// A llama-server that is ready and fails every generation with a 500:
+    /// a turn on it ends as the server's failure (AGL-142). Its url.
+    pub(super) fn failing_server() -> String {
+        use std::io::{BufRead, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { continue };
+                thread::spawn(move || {
+                    let mut lines = BufReader::new(stream.try_clone().unwrap());
+                    loop {
+                        let mut first = String::new();
+                        if lines.read_line(&mut first).unwrap_or(0) == 0 {
+                            return;
+                        }
+                        let mut line = String::new();
+                        while lines.read_line(&mut line).unwrap_or(0) > 2 {
+                            line.clear();
+                        }
+                        let (status, body) = match first.split_whitespace().nth(1).unwrap_or_default() {
+                            "/health" => ("200 OK", r#"{"status":"ok"}"#),
+                            "/props" => (
+                                "200 OK",
+                                r#"{"default_generation_settings":{"n_ctx":16384},"chat_template":""}"#,
+                            ),
+                            "/v1/models" => ("200 OK", "{}"),
+                            _ => (
+                                "500 Internal Server Error",
+                                r#"{"error":{"message":"the model went away"}}"#,
+                            ),
+                        };
+                        let reply = format!(
+                            "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+                            body.len()
+                        );
+                        if stream.write_all(reply.as_bytes()).is_err() {
+                            return;
+                        }
+                    }
+                });
+            }
+        });
+        url
+    }
     /// action of the first is a call answered after 300 ms, of the next an
     /// answer; a turn on it ends by itself. Its url.
     pub(super) fn stepping_server() -> String {

@@ -27,6 +27,19 @@ pub(crate) fn tell_inbox(state: &mut State, id: &str) {
     }
 }
 
+/// Tells the session's subscribers, and those of every session, the
+/// countdown of its auto continue (AGL-142, D4): `0` takes the line away.
+pub(crate) fn tell_auto(state: &mut State, id: &str, secs: u32) {
+    let Some(entry) = state.sessions.get(id) else { return };
+    let sent = proto::Sent::Report(proto::Report::Auto(secs));
+    let mut targets: HashSet<u64> = entry.subscribers.clone();
+    targets.extend(state.everyone.iter().copied());
+    for client in targets {
+        let Some(to) = state.clients.get(&client) else { continue };
+        write(&to.out, &Reply::Sent { session: id.to_owned(), sent: sent.clone() });
+    }
+}
+
 /// The client of a command agl sends itself (AGL-142, D1): no socket stands
 /// behind it, so nothing is written back and no client's `Done` is `yours`.
 pub(super) const AUTO: u64 = u64::MAX;
@@ -68,8 +81,13 @@ impl Daemon {
         };
         for id in due {
             // The wait is spent whether the turn takes it or not (D3).
-            if let Some(entry) = self.lock().sessions.get_mut(&id) {
-                entry.auto = None;
+            {
+                let mut state = self.lock();
+                if let Some(entry) = state.sessions.get_mut(&id) {
+                    entry.auto = None;
+                }
+                // The fired wait's line goes with it (AGL-142, D4).
+                tell_auto(&mut state, &id, 0);
             }
             let say = |entry: &mut Entry| Command::Say {
                 message: tr!(Lang::En, m::NOTIFY_CONTINUE_TEXT).into(),
@@ -97,10 +115,9 @@ impl Daemon {
             .sessions
             .get_mut(session)
             .ok_or_else(|| Error::NoSession { id: session.into() })?;
-        // AGL-142, D4: any word of the human, or a Stop, takes the wait away.
-        if client != AUTO {
-            entry.auto = None;
-        }
+        // AGL-142, D4: any word of the human takes the wait away, and the
+        // countdown on the feed goes with it.
+        let cancelled = client != AUTO && entry.auto.take().is_some();
         let command = make(entry);
         // A message keeps its text on the way (AGL-141, D3): the run's
         // entry of it at a step gap is told by this text alone.
@@ -119,6 +136,11 @@ impl Daemon {
         // counts them hears the new number.
         if message {
             tell_inbox(&mut state, session);
+        }
+        // AGL-142, D4: a word of the human took the wait away; the countdown
+        // that stood on the feed goes with it.
+        if cancelled {
+            tell_auto(&mut state, session, 0);
         }
         Ok(())
     }
@@ -366,6 +388,8 @@ impl Daemon {
         let mut next = id.to_owned();
         let mut origin = None;
         let mut turn_ended = false;
+        // AGL-142, D4: the countdown of a wait that starts rides the feed.
+        let mut auto_secs: Option<u32> = None;
         let sender = entry.origins.front().map(|origin| origin.client);
         // AGL-141, D3: a message that entered the turn that runs did it at
         // a step gap, while an earlier command's turn held the queue; its
@@ -397,14 +421,14 @@ impl Daemon {
                 entry.last = Instant::now();
                 let done = *done;
                 // AGL-142, D2, D3: a server's failure starts the wait, and a
-                // turn that ended any other way rewinds the row.
+                // turn that ended any other way rewinds the row. A failed
+                // step ends `Err`, and its reason is the error's kind.
                 match &done.turn {
-                    Some(Ok(agentlibre_core::agent::TurnEnd::Stopped(
-                        agentlibre_core::session::StopReason::ServerError,
-                    ))) => {
+                    Some(Err(error)) if agentlibre_core::agent::Agent::server_failure(error) => {
                         if entry.auto_row < entry.continue_on.max {
                             entry.auto_row += 1;
                             entry.auto = Some(Instant::now() + entry.continue_on.after);
+                            auto_secs = Some(entry.continue_on.after.as_secs() as u32);
                         } else {
                             entry.auto = None;
                         }
@@ -445,7 +469,7 @@ impl Daemon {
         {
             targets.remove(&sender);
         }
-        for client in targets {
+        for &client in &targets {
             let Some(to) = state.clients.get(&client) else { continue };
             let reply = match &message {
                 Message::Sent(sent) => Reply::Sent {
@@ -459,6 +483,18 @@ impl Daemon {
                 },
             };
             write(&to.out, &reply);
+        }
+        // AGL-142, D4: after the turn's end, the countdown of the wait it
+        // started; 0 takes the line away when a word or a Stop ends the wait.
+        if let Some(secs) = auto_secs {
+            let sent = proto::Sent::Report(proto::Report::Auto(secs));
+            for &client in &targets {
+                let Some(to) = state.clients.get(&client) else { continue };
+                write(&to.out, &Reply::Sent {
+                    session: id.to_owned(),
+                    sent: sent.clone(),
+                });
+            }
         }
         // AGL-141, D3: to the sender of a message that entered the running
         // turn, the news of the entry; no `Done` — the turn goes on.
@@ -1154,5 +1190,102 @@ mod tests {
         };
         assert!(again.resumed);
         assert_eq!(again.session.name.as_deref(), Some("both"));
+    }
+
+    /// A daemon whose turns fail at the server, with the auto continue of
+    /// `after` and `max` (AGL-142): its socket, project and opened session.
+    fn failing_turns(
+        dir: &TempDir,
+        after: u32,
+        max: u32,
+    ) -> (PathBuf, PathBuf, Client, String) {
+        let (paths, socket) = crate::tests::daemon(dir);
+        let project = dir.0.join("project");
+        std::fs::create_dir_all(&project).unwrap();
+        std::fs::write(
+            paths.config.join("settings.nix"),
+            format!(
+                r#"{{ agl, ... }}: {{ function = "fixture-minimal"; continue_on_error = {{ after = {after}; max = {max}; }}; server.llama = {{ url = "{}"; external = true; }}; }}"#,
+                crate::tests::failing_server()
+            ),
+        )
+        .unwrap();
+        let (mut client, _) = Client::new(&socket, proto::VERSION);
+        let Reply::Opened(opened) = client.ask(&open(&project, None)) else {
+            panic!("not opened")
+        };
+        (socket, project, client, opened.session.id)
+    }
+
+    /// Reads `client` until the wait's countdown is told; its seconds.
+    fn until_auto(client: &mut Client) -> u32 {
+        loop {
+            if let Reply::Sent {
+                sent: proto::Sent::Report(proto::Report::Auto(secs)),
+                ..
+            } = client.next()
+            {
+                return secs;
+            }
+        }
+    }
+
+    /// Reads `client` until a turn ends; its end.
+    fn until_done(client: &mut Client) -> proto::Done {
+        loop {
+            if let Reply::Done { done, .. } = client.next() {
+                return done;
+            }
+        }
+    }
+
+    /// Reads `client` until the human's message `text` is told, before any
+    /// turn ends; whether it was.
+    fn until_user(client: &mut Client, text: &str) -> bool {
+        loop {
+            match client.next() {
+                Reply::Sent {
+                    sent: proto::Sent::Report(proto::Report::Event(proto::Event::User(what))),
+                    ..
+                } => {
+                    if what == text {
+                        return true;
+                    }
+                }
+                Reply::Done { .. } => return false,
+                _ => {}
+            }
+        }
+    }
+
+    #[test]
+    fn a_server_failure_counts_down_and_a_word_takes_the_countdown_away() {
+        // AGL-142, D2, D4: a server's failure starts the wait on the feed,
+        // and a word of the human takes it away before it fires.
+        let dir = TempDir::new();
+        let (_socket, _project, mut client, id) = failing_turns(&dir, 60, 3);
+        proto::send(&mut client.out, &say(&id, "one")).unwrap();
+        let done = until_done(&mut client);
+        assert!(matches!(done.turn, Some(Err(_))), "{done:?}");
+        assert_eq!(until_auto(&mut client), 60, "no countdown of the wait");
+        // The word cancels: its `Auto(0)` is told before the new turn ends.
+        proto::send(&mut client.out, &say(&id, "two")).unwrap();
+        assert_eq!(until_auto(&mut client), 0, "a word did not take the wait away");
+    }
+
+    #[test]
+    fn the_wait_fires_by_itself_and_the_row_stops_at_its_ceiling() {
+        // AGL-142, D1, D3: the daemon's plane fires the wait with nobody
+        // watching, and a row at its ceiling starts no second one.
+        let dir = TempDir::new();
+        let (_socket, _project, mut client, id) = failing_turns(&dir, 1, 1);
+        proto::send(&mut client.out, &say(&id, "one")).unwrap();
+        until_done(&mut client);
+        assert_eq!(until_auto(&mut client), 1, "no countdown of the wait");
+        // The sweep fires it: the turn of the auto continue records its own
+        // message, and its failure finds the row spent.
+        assert!(until_user(&mut client, "Continue."), "no auto continue");
+        until_done(&mut client);
+        assert!(client.quiet(700), "a countdown stood past its ceiling");
     }
 }

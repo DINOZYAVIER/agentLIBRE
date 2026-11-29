@@ -1076,6 +1076,10 @@ impl Surface for ReplTurn<'_> {
         if let Report::Inbox(waiting) = report {
             self.dock.set_queued(waiting);
         }
+        // AGL-142, D4: the auto continue's countdown rides the feed.
+        if let Report::Auto(secs) = report {
+            self.dock.set_auto(secs);
+        }
         show(self.presenter, self.control, report);
     }
 

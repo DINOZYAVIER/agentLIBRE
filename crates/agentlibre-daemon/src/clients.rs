@@ -190,8 +190,19 @@ impl Daemon {
             // `stop` and `answer` have no reply: a client sends them from any
             // of its threads while another waits for a reply.
             Request::Stop { session } => {
-                if let Some(entry) = self.lock().sessions.get(&session) {
+                let mut state = self.lock();
+                // AGL-142, D4: a Stop takes the auto continue's wait away,
+                // and the countdown on the feed goes with it.
+                let waiting = state
+                    .sessions
+                    .get(&session)
+                    .is_some_and(|entry| entry.auto.is_some());
+                if let Some(entry) = state.sessions.get_mut(&session) {
+                    entry.auto = None;
                     entry.stop.request();
+                }
+                if waiting {
+                    crate::session::tell_auto(&mut state, &session, 0);
                 }
                 None
             }
