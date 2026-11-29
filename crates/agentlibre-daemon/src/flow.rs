@@ -161,22 +161,41 @@ impl Daemon {
     /// and the flow stands (D20).
     pub(super) fn deliver_wake(&self, plane_dir: &Path, wake: &plane::flow::drive::Wake) -> bool {
         let mut state = self.lock();
-        // The plane holds its open sessions (AGL-121, D38); of those, the
-        // one the wake's name names (AGL-062).
+        // The plane holds its open sessions (AGL-121, D38), and so does a
+        // session opened in one of its directories: the machine's REPL is
+        // launched plain, without `--plane`, and the wake of the machine's
+        // flow is meant for it (AGL-151, D1). Of the candidates, the one
+        // the wake's name names (AGL-062).
         let mut ids: Vec<String> = {
             let Some(plane) = state.plane(plane_dir) else {
                 return false;
             };
+            let names = |id: &str| match wake.session.as_str() {
+                "last" => true,
+                key => state.sessions.get(id).is_some_and(|entry| {
+                    entry.opened.session.name.as_deref() == Some(key) || id.starts_with(key)
+                }),
+            };
             plane
                 .sessions
                 .iter()
-                .filter(|id| match wake.session.as_str() {
-                    "last" => true,
-                    key => state.sessions.get(*id).is_some_and(|entry| {
-                        entry.opened.session.name.as_deref() == Some(key) || id.starts_with(key)
-                    }),
-                })
+                .filter(|id| names(id))
                 .cloned()
+                .chain(
+                    state
+                        .sessions
+                        .iter()
+                        .filter(|(id, entry)| {
+                            !plane.sessions.contains(*id)
+                                && plane
+                                    .file
+                                    .directories
+                                    .iter()
+                                    .any(|dir| Path::new(&entry.opened.workspace).starts_with(dir))
+                                && names(id)
+                        })
+                        .map(|(id, _)| id.clone()),
+                )
                 .collect()
         };
         // `last` of the open ones: session ids grow with time (AGL-062).
@@ -610,6 +629,65 @@ mod tests {
                 break;
             }
             assert!(since.elapsed() < std::time::Duration::from_secs(10), "the pair never fired");
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+    }
+
+    #[test]
+    fn a_flow_wake_reaches_a_plain_session_of_a_plane_directory() {
+        // AGL-151, D1: the machine's REPL is launched plain in a plane
+        // directory, and the wake of the plane's flow is meant for it —
+        // but only for it, never for a plain session of another place.
+        let dir = TempDir::new();
+        let (paths, socket) = daemon(&dir);
+        let project = dir.0.join("project");
+        let elsewhere = dir.0.join("elsewhere");
+        std::fs::create_dir_all(&project).unwrap();
+        std::fs::create_dir_all(&elsewhere).unwrap();
+        std::fs::write(
+            paths.config.join("settings.nix"),
+            r#"{ agl, ... }: { function = "fixture-minimal"; server.llama = { url = "http://127.0.0.1:9"; external = true; }; }"#,
+        )
+        .unwrap();
+        let plane = plane::PlaneFile::create(&paths, "work", std::slice::from_ref(&project)).unwrap();
+        std::fs::write(
+            plane.dir.join("flow.nix"),
+            r#"{ agl, ... }: {
+  flow.talk = {
+    initial = "stood";
+    state.stood = { action.wake = "last"; next.message.done = "stood"; };
+  };
+}
+"#,
+        )
+        .unwrap();
+        // Two sessions open with no plane: one in the plane's directory,
+        // one outside it — and opened last, so a wake that went astray
+        // would take this one as `last`.
+        let (mut client, _) = Client::new(&socket, proto::VERSION);
+        for at in [&project, &elsewhere] {
+            let Reply::Opened(_) = client.ask(&Request::Open(proto::Open {
+                dir: at.display().to_string(),
+                plane: None,
+                ..Default::default()
+            })) else {
+                panic!("not opened");
+            };
+        }
+        let Reply::Text { .. } = client.answer(&Request::Flow {
+            plane: "work".into(),
+            verb: proto::FlowVerb::Start { name: "talk".into() },
+        }) else {
+            panic!("no flow answer");
+        };
+        // The wake lands on the session of the plane's directory.
+        let file = plane.dir.join("flow").join("talk.jsonl");
+        let since = std::time::Instant::now();
+        loop {
+            if std::fs::read_to_string(&file).is_ok_and(|text| text.contains("\"type\":\"woke\"")) {
+                break;
+            }
+            assert!(since.elapsed() < std::time::Duration::from_secs(10), "the wake never landed");
             std::thread::sleep(std::time::Duration::from_millis(50));
         }
     }
