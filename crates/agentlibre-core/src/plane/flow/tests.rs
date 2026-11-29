@@ -979,3 +979,69 @@ fn a_dropped_error_shows_as_a_warning_until_a_clean_pass() {
     assert!(!said.contains("warning:"), "{said}");
     assert!(said.contains("halted"), "{said}");
 }
+
+/// A flow whose rest asks for a card in its own words (AGL-146, D1, D2).
+const CARD: &str = r#"{ agl, ... }: {
+  flow.card = {
+    initial = "go";
+    state.go = {
+      action.command = { cmd = "true"; timeout = 9; };
+      next.exit.ok = "rest";
+      next.exit.any = "broken";
+    };
+    state.rest = {
+      action.notify = "{flow} came to {state} from {from}";
+      next.message.on = "done";
+    };
+    state.broken = { };
+    state.done = { };
+  };
+}
+"#;
+
+#[test]
+fn a_card_belongs_to_the_step_that_asks() {
+    let dir = TempDir::new();
+    let flows = read(&dir, CARD).unwrap();
+    let decl = flows.find("card").unwrap();
+    drive::start(decl, &dir.0, &dir.0, None).unwrap();
+    let mut marks = std::collections::HashMap::new();
+    // The step from `go` into `rest` asks, with its literal filled (D2).
+    let cards = drive::notices(&dir.0, &mut marks, 0);
+    assert_eq!(cards.len(), 1, "{cards:?}");
+    let card = &cards[0];
+    assert_eq!((card.flow.as_str(), card.state.as_str()), ("card", "rest"));
+    assert_eq!(card.from.as_deref(), Some("go"));
+    assert_eq!(card.text.as_deref(), Some("card came to rest from go"));
+    assert!(!card.critical);
+    // The same lines card once (D1): the marks keep what was said.
+    assert!(drive::notices(&dir.0, &mut marks, 0).is_empty());
+    // A line older than the driver cards nothing at all: a restarted daemon
+    // folds the past and does not announce it (D1).
+    let later = journal::now() + 1;
+    assert!(drive::notices(&dir.0, &mut std::collections::HashMap::new(), later).is_empty());
+    // `done` cards by default, in the notifier's own words (D1, D2).
+    let mut run = journal::FlowRun::resume(decl, &dir.0).unwrap();
+    run.on_event(decl, Event::Message("on".into())).unwrap();
+    let cards = drive::notices(&dir.0, &mut marks, 0);
+    assert_eq!(cards.len(), 1, "{cards:?}");
+    assert_eq!(cards[0].state, "done");
+    assert!(cards[0].text.is_none());
+}
+
+#[test]
+fn a_broken_step_cards_as_one_that_insists() {
+    let dir = TempDir::new();
+    fs::write(
+        dir.0.join(FLOW_FILE),
+        CARD.replace("cmd = \"true\"", "cmd = \"false\""),
+    )
+    .unwrap();
+    let flows = FlowFile::load(&dir.0).unwrap();
+    let decl = flows.find("card").unwrap();
+    drive::start(decl, &dir.0, &dir.0, None).unwrap();
+    let cards = drive::notices(&dir.0, &mut std::collections::HashMap::new(), 0);
+    assert_eq!(cards.len(), 1, "{cards:?}");
+    assert_eq!(cards[0].state, "broken");
+    assert!(cards[0].critical);
+}

@@ -44,6 +44,12 @@ pub enum Action {
     /// `action.launch = { cmd; timeout; }`: what a rollback runs to bring the
     /// artifact back; its event is `launch.ok`/`launch.fail` (D10).
     Launch { cmd: String, timeout: Duration },
+    /// `action.notify = true`, or a literal string (AGL-146, D2): the state
+    /// asks for a desktop card when the flow comes to rest in it. A literal
+    /// carries its own words with `{flow}`, `{state}`, `{from}`, `{to}`
+    /// filled in; `true` leaves the words to the notifier's language.
+    /// It moves nothing: a card is a moment, not an event.
+    Notify { text: Option<String> },
 }
 
 /// A state of a flow as declared (AGL-118, D9; AGL-121, D42): what the flow
@@ -300,7 +306,7 @@ fn read_actions(at: &mut Section) -> Result<Vec<Action>, Error> {
     let Some(mut actions) = at.section("action")? else {
         return Ok(Vec::new());
     };
-    actions.check_keys(&["command", "review", "artifact", "wake", "launch"])?;
+    actions.check_keys(&["command", "review", "artifact", "wake", "launch", "notify"])?;
     let mut read = Vec::new();
     let wait = |one: &mut Section| -> Result<(String, Duration), Error> {
         one.check_keys(&["cmd", "timeout"])?;
@@ -349,6 +355,15 @@ fn read_actions(at: &mut Section) -> Result<Vec<Action>, Error> {
             session,
             text: None,
         });
+    }
+    // `action.notify` is `true` or a literal of its own (AGL-146, D2);
+    // a bare `false` asks for nothing.
+    if actions.is_bool("notify") {
+        if actions.bool("notify")? == Some(true) {
+            read.push(Action::Notify { text: None });
+        }
+    } else if let Some(text) = actions.string("notify")? {
+        read.push(Action::Notify { text: Some(text) });
     }
     Ok(read)
 }
@@ -527,8 +542,9 @@ fn check_events(
                 }
             }
             // An artifact is pointed at, and a `say` starts a turn: neither
-            // has an outcome of its own (D6, D10).
-            Action::Artifact { .. } | Action::Wake { .. } => {}
+            // has an outcome of its own (D6, D10), and neither has a card
+            // (AGL-146, D2).
+            Action::Artifact { .. } | Action::Wake { .. } | Action::Notify { .. } => {}
         }
     }
     Ok(())

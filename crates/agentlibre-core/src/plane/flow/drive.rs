@@ -62,6 +62,11 @@ pub struct Flight {
     /// The driver's last dropped error (D37): `status` shows it as a
     /// warning line, and a clean pass clears it.
     warned: Option<String>,
+    /// Per flow, how many journal lines have been looked at for a card
+    /// (AGL-146, D1); `started` is the second this driver began, so the
+    /// past a restarted daemon folds cards nothing.
+    carded: HashMap<String, usize>,
+    started: u64,
     dirty: bool,
 }
 
@@ -81,8 +86,17 @@ impl Flight {
             plane_dir,
             needs,
             warned: None,
+            carded: HashMap::new(),
+            started: journal::now(),
             dirty: false,
         }
+    }
+
+    /// Where each flow's journal was last read for a card, and the second
+    /// this driver began (AGL-146, D1).
+    pub fn cards(&mut self) -> (&mut HashMap<String, usize>, u64) {
+        let started = self.started;
+        (&mut self.carded, started)
     }
 
     /// A dropped driver error (AGL-121, D37): to the daemon's log when
@@ -437,7 +451,101 @@ pub fn wakeups(plane_dir: &Path) -> Vec<Wake> {
     wakes
 }
 
-/// A review standing for its verdict (D19): the flow, the reviewer's
+/// The card of one flow step (AGL-146, D1): the plane and its flow, where
+/// the step came from and where it stands, the literal of `action.notify`
+/// with its `{flow}`, `{state}`, `{from}`, `{to}` filled, and whether the
+/// card insists (`broken`, D3). No words without a literal: the notifier
+/// speaks them by its own language (D2).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Notice {
+    pub plane: String,
+    pub flow: String,
+    pub state: String,
+    pub from: Option<String>,
+    pub text: Option<String>,
+    pub critical: bool,
+}
+
+/// The names the states of a flow file rest on (D1): `broken` where a step
+/// failed and nothing moves, `done` where a run ended. Both are the plain
+/// names of `withRest`, the file's own.
+const BROKEN: &str = "broken";
+const DONE: &str = "done";
+
+/// What one state asks to be said of it (AGL-146, D1): its literal, or the
+/// default of `broken` and `done`; `None` when the state says nothing.
+fn carded(decl: &FlowDecl, state: &str) -> Option<(Option<String>, bool)> {
+    let at = decl.states().iter().position(|s| s.name == state)?;
+    let mut text = None;
+    for action in decl.actions(at) {
+        if let Action::Notify { text: given } = action {
+            text = given.clone();
+        }
+    }
+    let asks = text.is_some() || state == BROKEN || state == DONE;
+    asks.then(|| (text, state == BROKEN))
+}
+
+/// The cards the journal of `plane_dir` wrote since each flow was last read
+/// (AGL-146, D1): a line whose state asks, newest last. A line older than
+/// `started` — the second this driver began — is the past a restarted daemon
+/// folds and does not announce. A declaration that does not load cards
+/// nothing.
+pub fn notices(
+    plane_dir: &Path,
+    marks: &mut HashMap<String, usize>,
+    started: u64,
+) -> Vec<Notice> {
+    let mut cards = Vec::new();
+    let Ok(decls) = FlowFile::load(plane_dir) else {
+        return cards;
+    };
+    let plane = plane_dir
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    for decl in decls.flows.iter() {
+        let file = journal::path(plane_dir, decl.name());
+        let Ok(entries) = journal::read(&file) else {
+            continue;
+        };
+        let seen = marks.remove(decl.name()).unwrap_or(0);
+        let mut at = String::new();
+        for (i, entry) in entries.iter().enumerate() {
+            let (from, into) = match entry {
+                Entry::Started { state, .. } => {
+                    at = state.clone();
+                    (None, at.clone())
+                }
+                Entry::Event { into, .. } => (Some(at.clone()), into.clone()),
+                _ => continue,
+            };
+            if i < seen || entry.time() < started || from.as_deref() == Some(into.as_str()) {
+                continue;
+            }
+            let Some((text, critical)) = carded(decl, &into) else {
+                continue;
+            };
+            let words = text.map(|words| {
+                words
+                    .replace("{flow}", decl.name())
+                    .replace("{state}", &into)
+                    .replace("{to}", &into)
+                    .replace("{from}", from.as_deref().unwrap_or(""))
+            });
+            cards.push(Notice {
+                plane: plane.clone(),
+                flow: decl.name().to_owned(),
+                from,
+                state: into,
+                critical,
+                text: words,
+            });
+        }
+        marks.insert(decl.name().to_owned(), entries.len());
+    }
+    cards
+}
 /// Function, the events its answer names, and the state it stands in.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Review {
@@ -610,8 +718,12 @@ fn walk(
                     }
                 }
                 // An artifact is pointed at; a `wake` and a review are turns
-                // of a session (D6, D10).
-                Action::Artifact { .. } | Action::Review { .. } | Action::Wake { .. } => None,
+                // of a session (D6, D10); a card is neither and moves
+                // nothing — the journal scan of `notices` says it (AGL-146, D2).
+                Action::Artifact { .. }
+                | Action::Review { .. }
+                | Action::Wake { .. }
+                | Action::Notify { .. } => None,
             };
             let Some(event) = event else { continue };
             // The limit of the whole run ends it where it stands (D33).

@@ -175,6 +175,12 @@ impl Section {
         matches!(self.map.get(key), Some(Value::Object(_)))
     }
 
+    /// Whether `key` holds a bare `true` or `false`, for a value that may
+    /// be a bool or a string (AGL-146, D2).
+    pub fn is_bool(&self, key: &str) -> bool {
+        matches!(self.map.get(key), Some(Value::Bool(_)))
+    }
+
     /// Takes the set `key`, which must be present.
     pub fn required_section(&mut self, key: &str) -> Result<Section, Error> {
         self.section(key)?.ok_or_else(|| self.missing(key))

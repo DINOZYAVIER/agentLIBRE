@@ -79,6 +79,33 @@ impl Daemon {
                 // The driver dropped an error: the log keeps it (D37).
                 self.log(&plane_dir, &text);
             }
+            Need::Notice { notice, .. } => {
+                // AGL-146, D1: a card of a flow step goes to every client
+                // that watches all sessions. No session stands behind it, so
+                // the line's `session` is empty and the notifier keys the
+                // card by the plane and its flow.
+                let sent = proto::Sent::Flow(proto::FlowNotice {
+                    plane: notice.plane,
+                    flow: notice.flow,
+                    state: notice.state,
+                    from: notice.from,
+                    text: notice.text,
+                    critical: notice.critical,
+                });
+                let state = self.lock();
+                for client in state.everyone.iter() {
+                    let Some(to) = state.clients.get(client) else {
+                        continue;
+                    };
+                    write(
+                        &to.out,
+                        &Reply::Sent {
+                            session: String::new(),
+                            sent: sent.clone(),
+                        },
+                    );
+                }
+            }
             Need::Wake { plane_dir, wake } => {
                 self.flow_gate.acquire();
                 let delivered = self.deliver_wake(&plane_dir, &wake);

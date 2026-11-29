@@ -28,6 +28,9 @@ pub fn give(sent: proto::Sent, surface: &mut dyn Surface) {
         proto::Sent::Context(context) => surface.context(context),
         proto::Sent::Stored(media) => surface.stored(media),
         proto::Sent::Over => surface.over(),
+        // A flow's card belongs to the desktop notifier (AGL-146, D1); a
+        // surface of a turn has no place for what no turn said.
+        proto::Sent::Flow(_) => {}
     }
 }
 

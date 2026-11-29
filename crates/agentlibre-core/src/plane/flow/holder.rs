@@ -35,6 +35,13 @@ pub enum Need {
     /// A driver error dropped (AGL-121, D37): the daemon writes it to its
     /// log; `status` shows it as a warning line from the driver's memory.
     Warn { plane_dir: PathBuf, text: String },
+    /// A flow step asks for a card (AGL-146, D1): the daemon tells the
+    /// desktop through its subscribers; outside a daemon nothing is carded,
+    /// as nothing is woken (D6).
+    Notice {
+        plane_dir: PathBuf,
+        notice: drive::Notice,
+    },
 }
 
 impl Need {
@@ -44,7 +51,8 @@ impl Need {
         match self {
             Need::Wake { plane_dir, .. }
             | Need::Review { plane_dir, .. }
-            | Need::Warn { plane_dir, .. } => plane_dir,
+            | Need::Warn { plane_dir, .. }
+            | Need::Notice { plane_dir, .. } => plane_dir,
         }
     }
 }
@@ -242,6 +250,7 @@ fn answer(
         }
     }
     // A pass that dropped nothing clears the warning (D37).
+    card(plane_dir, needs, flight);
     flight.clean_pass();
 }
 
@@ -267,6 +276,22 @@ fn issue(plane_dir: &Path, needs: &Option<Sender<Need>>, pending: &mut HashSet<(
                 review,
             });
         }
+    }
+}
+
+/// Sends the cards this plane's journals wrote since the driver last looked
+/// (AGL-146, D1): a step into `broken`, into `done`, or into a state that
+/// declares `action.notify`. Outside a daemon no card goes anywhere (D6).
+fn card(plane_dir: &Path, needs: &Option<Sender<Need>>, flight: &mut drive::Flight) {
+    let Some(needs) = needs else {
+        return;
+    };
+    let (marks, started) = flight.cards();
+    for notice in drive::notices(plane_dir, marks, started) {
+        let _ = needs.send(Need::Notice {
+            plane_dir: plane_dir.to_path_buf(),
+            notice,
+        });
     }
 }
 

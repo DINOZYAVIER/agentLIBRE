@@ -17,6 +17,25 @@ pub enum Sent {
     Stored([u32; 3]),
     /// The turn is over, before its FSM is closed.
     Over,
+    /// A flow of a plane asks for a card (AGL-146, D1): its step came to a
+    /// state that shows one. No session stands behind it, so the `session`
+    /// of the `Reply` is empty and these pieces carry the card — the
+    /// notifier is the one that knows the language (AGL-146, D2).
+    Flow(FlowNotice),
+}
+
+/// One card of a flow (AGL-146): the plane and its flow, where the step
+/// came from and where it stands, the literal of `action.notify` with
+/// `{flow}`, `{state}`, `{from}`, `{to}` filled in, and whether the card
+/// insists (AGL-146, D3: `broken` does).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct FlowNotice {
+    pub plane: String,
+    pub flow: String,
+    pub state: String,
+    pub from: Option<String>,
+    pub text: Option<String>,
+    pub critical: bool,
 }
 
 /// The end of a command (the core's `Done`).

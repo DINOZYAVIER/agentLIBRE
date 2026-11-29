@@ -474,6 +474,44 @@ impl Notifier {
     fn reply(&mut self, reply: Reply, desk: &mut dyn Desk, agl: &mut dyn Agl) {
         match reply {
             Reply::Sessions { sessions } => self.sessions(&sessions, desk),
+            // A flow's card stands for no session (AGL-146, D1): it keeps
+            // its own entry, named for the plane and titled by it, and the
+            // daemon's line for it carries an empty session.
+            Reply::Sent { sent: Sent::Flow(notice), .. } => {
+                let lang = self.lang;
+                let state = notice.state.clone();
+                let body = notice.text.clone().unwrap_or_else(|| match state.as_str() {
+                    "done" => tr!(lang, m::NOTIFY_FLOW_DONE, flow = notice.flow).to_string(),
+                    "broken" => {
+                        tr!(lang, m::NOTIFY_FLOW_BROKEN, flow = notice.flow, state = state)
+                            .to_string()
+                    }
+                    _ => tr!(lang, m::NOTIFY_FLOW_STATE, flow = notice.flow, state = state)
+                        .to_string(),
+                });
+                let followed = self
+                    .followed
+                    .entry(format!("flow:{}/{}", notice.plane, notice.flow))
+                    .or_default();
+                followed.name = Some(notice.plane.clone());
+                let card = Card {
+                    replaces: if notice.critical { 0 } else { followed.card },
+                    summary: notice.plane,
+                    body,
+                    actions: Vec::new(),
+                    critical: notice.critical,
+                };
+                if followed.shown.as_ref().is_some_and(|shown| {
+                    shown.body == card.body && shown.critical == card.critical
+                }) {
+                    return;
+                }
+                followed.card = desk.notify(&card);
+                followed.shown = Some(Card {
+                    replaces: followed.card,
+                    ..card
+                });
+            }
             // A line before a session is made has no session.
             Reply::Sent { session, .. } if session.is_empty() => {}
             Reply::Sent { session, sent } => {
@@ -508,6 +546,8 @@ impl Notifier {
         let gone: Vec<String> = self
             .followed
             .keys()
+            // A flow's card is no session and outlives none (AGL-146, D1).
+            .filter(|id| !id.starts_with("flow:"))
             .filter(|id| !sessions.iter().any(|session| &session.id == *id))
             .cloned()
             .collect();
@@ -774,7 +814,9 @@ fn open(file: &Path) {
 
 #[cfg(test)]
 mod tests {
-    use agentlibre_proto::{Done, SessionView, ToolCall, Transition, Value as Arg};
+    use agentlibre_proto::{
+        Done, FlowNotice, SessionView, ToolCall, Transition, Value as Arg,
+    };
 
     use super::*;
 
@@ -1129,5 +1171,57 @@ mod tests {
         notifier.lost(&mut desk);
         assert!(notifier.followed.is_empty());
         assert_eq!(desk.closed, [1]);
+    }
+    /// A flow's card of its own (AGL-146, D1): no session stands behind it,
+    /// its title is the plane, and `broken` insists (D3).
+    fn card(flow: &str, state: &str, text: Option<&str>, critical: bool) -> Reply {
+        Reply::Sent {
+            session: String::new(),
+            sent: Sent::Flow(FlowNotice {
+                plane: "agl".into(),
+                flow: flow.into(),
+                state: state.into(),
+                from: Some("switch".into()),
+                text: text.map(str::to_owned),
+                critical,
+            }),
+        }
+    }
+
+    #[test]
+    fn a_flows_card_stands_on_its_own() {
+        let mut desk = Fake::default();
+        let mut agl = Asked::default();
+        let mut notifier = Notifier::new(PathBuf::from("/sessions"), LANG, None);
+        notifier.reply(card("restart", "done", None, false), &mut desk, &mut agl);
+        let done = desk.shown.last().expect("a card");
+        assert_eq!(
+            (
+                done.summary.as_str(),
+                done.body.as_str(),
+                done.critical,
+                done.replaces
+            ),
+            ("agl", "flow `restart`: done", false, 0)
+        );
+        // The next step of the same flow replaces that card, with the
+        // declaration's own words (D2).
+        notifier.reply(
+            card("restart", "wake", Some("switch happened"), false),
+            &mut desk,
+            &mut agl,
+        );
+        let wake = desk.shown.last().expect("a card");
+        assert_eq!((wake.replaces, wake.body.as_str()), (1, "switch happened"));
+        // `broken` is a card of its own that insists (D3).
+        notifier.reply(card("restart", "broken", None, true), &mut desk, &mut agl);
+        let broken = desk.shown.last().expect("a card");
+        assert_eq!(
+            (broken.replaces, broken.body.as_str(), broken.critical),
+            (0, "flow `restart`: broken in `broken`", true)
+        );
+        // A session list is no census of a flow's card (D1).
+        notifier.reply(info(false), &mut desk, &mut agl);
+        assert!(desk.closed.is_empty(), "a flow's card is no session");
     }
 }

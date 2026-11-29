@@ -1078,6 +1078,21 @@ Forge (сховище артефактів робочої області, agentL
         uk: "генерацію обрізано на її ліміті токенів",
     };
 
+    /// A flow's card, when its state declares no words of its own
+    /// (AGL-146, D2): the words of agl's own language.
+    pub const NOTIFY_FLOW_DONE: Msg = Msg {
+        en: "flow `{flow}`: done",
+        uk: "потік `{flow}`: зроблено",
+    };
+    pub const NOTIFY_FLOW_BROKEN: Msg = Msg {
+        en: "flow `{flow}`: broken in `{state}`",
+        uk: "потік `{flow}`: зірвався на `{state}`",
+    };
+    pub const NOTIFY_FLOW_STATE: Msg = Msg {
+        en: "flow `{flow}`: `{state}`",
+        uk: "потік `{flow}`: `{state}`",
+    };
+
     /// The Strata server, as the texts name it (AGL-038, D1).
     pub const STRATA_SERVER: Msg = Msg {
         en: "the Strata server",
