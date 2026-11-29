@@ -27,6 +27,10 @@ pub(crate) fn tell_inbox(state: &mut State, id: &str) {
     }
 }
 
+/// The client of a command agl sends itself (AGL-142, D1): no socket stands
+/// behind it, so nothing is written back and no client's `Done` is `yours`.
+pub(super) const AUTO: u64 = u64::MAX;
+
 impl Daemon {
     /// A command that is not a turn.
     pub(super) fn plain(&self, client: u64, session: &str, command: Command, lang: Lang) -> Option<Reply> {
@@ -49,6 +53,34 @@ impl Daemon {
         }
     }
 
+    /// Fires the auto `continue` whose wait ran out (AGL-142, D1): the row
+    /// was counted when the server broke the turn, and a word of the human
+    /// takes the wait away before it fires (D4).
+    pub(super) fn auto_continue(&self) {
+        let due: Vec<String> = {
+            let state = self.lock();
+            state
+                .sessions
+                .iter()
+                .filter(|(_, entry)| entry.auto.is_some_and(|at| at <= Instant::now()))
+                .map(|(id, _)| id.clone())
+                .collect()
+        };
+        for id in due {
+            // The wait is spent whether the turn takes it or not (D3).
+            if let Some(entry) = self.lock().sessions.get_mut(&id) {
+                entry.auto = None;
+            }
+            let say = |entry: &mut Entry| Command::Say {
+                message: tr!(Lang::En, m::NOTIFY_CONTINUE_TEXT).into(),
+                attached: Vec::new(),
+                reasoning: None,
+                observer: entry.observer.take(),
+            };
+            let _ = self.command(AUTO, &id, say, true, false);
+        }
+    }
+
     /// Sends the session's run the command `make` gives; `busy` marks a
     /// turn until its end; `answer` says `Ok` to the client under the lock
     /// that `tell` sends under.
@@ -65,6 +97,10 @@ impl Daemon {
             .sessions
             .get_mut(session)
             .ok_or_else(|| Error::NoSession { id: session.into() })?;
+        // AGL-142, D4: any word of the human, or a Stop, takes the wait away.
+        if client != AUTO {
+            entry.auto = None;
+        }
         let command = make(entry);
         // A message keeps its text on the way (AGL-141, D3): the run's
         // entry of it at a step gap is told by this text alone.
@@ -284,6 +320,9 @@ impl Daemon {
             engine,
             project_dir: project.dir.clone(),
             clock: clock_key.clone(),
+            auto: None,
+            auto_row: 0,
+            continue_on: settings.continue_on,
         };
         let mut state = self.lock();
         state.sessions.insert(id.clone(), entry);
@@ -357,6 +396,25 @@ impl Daemon {
                 entry.busy = !entry.origins.is_empty();
                 entry.last = Instant::now();
                 let done = *done;
+                // AGL-142, D2, D3: a server's failure starts the wait, and a
+                // turn that ended any other way rewinds the row.
+                match &done.turn {
+                    Some(Ok(agentlibre_core::agent::TurnEnd::Stopped(
+                        agentlibre_core::session::StopReason::ServerError,
+                    ))) => {
+                        if entry.auto_row < entry.continue_on.max {
+                            entry.auto_row += 1;
+                            entry.auto = Some(Instant::now() + entry.continue_on.after);
+                        } else {
+                            entry.auto = None;
+                        }
+                    }
+                    Some(Ok(_)) => {
+                        entry.auto_row = 0;
+                        entry.auto = None;
+                    }
+                    _ => {}
+                }
                 // `/new`: the entry follows the new session.
                 if done.session.id != id {
                     next = done.session.id.clone();

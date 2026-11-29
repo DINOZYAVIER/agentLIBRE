@@ -32,7 +32,7 @@ use agentlibre_common::paths::Paths;
 use agentlibre_core::phase::Observer;
 use agentlibre_core::plane::{self, Command, Inbox, Run, Sent, wire};
 use agentlibre_core::session::Session;
-use agentlibre_common::settings::{ServerKind, Settings, UserFile};
+use agentlibre_common::settings::{ContinueOn, ServerKind, Settings, UserFile};
 use agentlibre_core::stop::Stop;
 use agentlibre_common::tr;
 use agentlibre_core::whisper::{Draft, Voice};
@@ -82,6 +82,7 @@ pub fn serve(paths: Paths) -> Result<(), Error> {
             thread::sleep(SWEEP_POLL);
             daemon.sweep();
             daemon.unload();
+            daemon.auto_continue();
         }
     });
     // Every plane that declares a flow gets its driver now (D12, D17): the
@@ -330,6 +331,12 @@ struct Entry {
     /// The key of its server's idle clock (AGL-120, D2, D6): the engine's
     /// unit, whichever url the session reached it at, else that url.
     clock: String,
+    /// The auto `continue` of AGL-142: the moment it fires (D1), how many
+    /// stand in this row (D3), and the wait and the ceiling of the session's
+    /// settings (D3).
+    auto: Option<Instant>,
+    auto_row: u32,
+    continue_on: ContinueOn,
 }
 
 impl Entry {
