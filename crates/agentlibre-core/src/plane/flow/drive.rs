@@ -472,17 +472,20 @@ pub struct Notice {
 const BROKEN: &str = "broken";
 const DONE: &str = "done";
 
-/// What one state asks to be said of it (AGL-146, D1): its literal, or the
-/// default of `broken` and `done`; `None` when the state says nothing.
+/// What one state asks to be said of it (AGL-146, D1; AGL-148, D1): its
+/// literal, or the notifier's own words when it declares `action.notify`
+/// without any; `None` when the state says nothing. `broken` and `done`
+/// ask on their own.
 fn carded(decl: &FlowDecl, state: &str) -> Option<(Option<String>, bool)> {
     let at = decl.states().iter().position(|s| s.name == state)?;
+    let mut asks = state == BROKEN || state == DONE;
     let mut text = None;
     for action in decl.actions(at) {
         if let Action::Notify { text: given } = action {
+            asks = true;
             text = given.clone();
         }
     }
-    let asks = text.is_some() || state == BROKEN || state == DONE;
     asks.then(|| (text, state == BROKEN))
 }
 

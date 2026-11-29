@@ -1029,6 +1029,43 @@ fn a_card_belongs_to_the_step_that_asks() {
     assert!(cards[0].text.is_none());
 }
 
+/// `action.notify = true` asks too, and leaves the words to the notifier
+/// (AGL-146, D2; AGL-148, D1).
+const CARD_TRUE: &str = r#"{ agl, ... }: {
+  flow.card = {
+    initial = "go";
+    state.go = {
+      action.notify = true;
+      next.message.on = "rest";
+    };
+    state.rest = {
+      action.notify = false;
+      next.message.on = "done";
+    };
+    state.done = { };
+  };
+}
+"#;
+
+#[test]
+fn a_notify_of_true_cards_in_the_notifiers_own_words() {
+    let dir = TempDir::new();
+    let flows = read(&dir, CARD_TRUE).unwrap();
+    let decl = flows.find("card").unwrap();
+    drive::start(decl, &dir.0, &dir.0, None).unwrap();
+    let mut marks = std::collections::HashMap::new();
+    // Arriving in `go` cards with no words of its own (D1): the notifier
+    // speaks them by its own language.
+    let cards = drive::notices(&dir.0, &mut marks, 0);
+    assert_eq!(cards.len(), 1, "{cards:?}");
+    assert_eq!(cards[0].state, "go");
+    assert!(cards[0].text.is_none());
+    // A bare `false` asks for nothing: `rest` stays silent.
+    let mut run = journal::FlowRun::resume(decl, &dir.0).unwrap();
+    run.on_event(decl, Event::Message("on".into())).unwrap();
+    assert!(drive::notices(&dir.0, &mut marks, 0).is_empty());
+}
+
 #[test]
 fn a_broken_step_cards_as_one_that_insists() {
     let dir = TempDir::new();
