@@ -140,6 +140,9 @@ pub struct Agent<'a> {
     pub search: &'a dyn Searcher,
     /// Where the memory of the workspace is (AGL-006).
     pub memory: &'a dyn agentlibre_forge::memory::Home,
+    /// The skills of the run, indexed into the prompt and read by the
+    /// `skill` tool (AGL-152, D1).
+    pub skills: &'a crate::skills::Skills,
     /// What the model is told of its environment and of this agl (AGL-048).
     pub about: Option<&'a str>,
     /// The daemon's holder of the plane's flows, which the `flow` tool asks;
@@ -488,6 +491,7 @@ impl Agent<'_> {
                         whisper: self.whisper,
                         search: self.search,
                         memory: self.memory,
+                        skills: self.skills,
                         flows: self.flows.clone(),
                     },
                 );
@@ -563,6 +567,17 @@ impl Agent<'_> {
             _ => "",
         };
         self.session.record_input("memory_index", memory)?;
+        // The skills index of the same kind, wherever it stands (AGL-152).
+        let skills = messages
+            .iter()
+            .find_map(|m| match m {
+                Message::Runtime(text) if text.starts_with(crate::skills::SKILLS_MESSAGE) => {
+                    Some(text.split_once('\n').map_or("", |(_, index)| index))
+                }
+                _ => None,
+            })
+            .unwrap_or("");
+        self.session.record_input("skills_index", skills)?;
         self.session
             .record_input("sampling", &format!("{:?}", function.sampling))?;
         self.session
@@ -607,6 +622,12 @@ impl Agent<'_> {
         let memory = self.memory;
         // The heading and the index, both marked in a plane (AGL-077, D8).
         if let Some(index) = self.session.memory_index(|| memory.index()) {
+            messages.push(Message::Runtime(index));
+        }
+        // The skills index stands beside the memory's, read once for the
+        // same cache's sake (AGL-152, D2).
+        let skills = self.skills;
+        if let Some(index) = self.session.skills_index(|| skills.index()) {
             messages.push(Message::Runtime(index));
         }
         messages.extend(self.session.history());
@@ -821,6 +842,7 @@ impl Agent<'_> {
             );
         }
         self.session.renew_memory_index();
+        self.session.renew_skills_index();
         // The dock's figure is fresh at once (AGL-043 F7) and the row of the
         // compaction can name it (AGL-046, D13); a failed count does not
         // undo the compaction, the next step counts again.

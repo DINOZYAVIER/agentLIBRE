@@ -422,6 +422,9 @@ fn agent_searching<'a>(
         whisper: &NoWhisper,
         search,
         memory: &NoMemory,
+        // No skills for the agents of tests; a test that needs them makes
+        // its own (AGL-152).
+        skills: &*Box::leak(Box::new(crate::skills::Skills::default())),
         about: None,
         flows: None,
         feed: None,

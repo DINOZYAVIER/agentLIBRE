@@ -35,6 +35,8 @@ pub struct Reach<'a> {
     /// The daemon's holder of the plane's flows, which the `flow` tool asks;
     /// none outside a plane (AGL-118, D2, D17).
     pub flows: Option<crate::plane::flow::holder::Holder>,
+    /// The skills the `skill` tool reads (AGL-152, D2).
+    pub skills: &'a crate::skills::Skills,
 }
 
 /// A write a call made outside the workspace's files: to the forge
@@ -95,6 +97,24 @@ pub(super) fn flow_tool(
     }
 }
 
+/// The `skill` tool (AGL-152, D2, D5): `list` names the skills of the run,
+/// `use` brings one's SKILL.md body and the paths beside it; the files are
+/// shown, never run — that is bash's, by path.
+pub(super) fn skill_tool(call: &ToolCall, skills: &crate::skills::Skills, lang: Lang) -> ToolResult {
+    let ok = |content: String| ToolResult { outcome: Outcome::Ok, content };
+    let fail = |content: String| ToolResult { outcome: Outcome::Fail, content };
+    match call.text("action").unwrap_or_default() {
+        "list" => ok(skills
+            .index()
+            .unwrap_or_else(|| tr!(lang, m::SKILLS_NONE).to_string())),
+        "use" => {
+            let name = call.text("name").unwrap_or_default();
+            skills.show(name).map(ok).unwrap_or_else(|| fail(tr!(lang, m::SKILLS_UNKNOWN, name = name).to_string()))
+        }
+        other => fail(format!("`{other}` is no verb of a skill: `list` names them, `use` reads one")),
+    }
+}
+
 /// Runs `call`. `text` is the text the model wrote before it (D114): the
 /// body of a memory `add` whose `text` field is empty (AGL-029, D1).
 pub fn run(call: &ToolCall, text: Option<&str>, reach: &mut Reach<'_>) -> Ran {
@@ -114,6 +134,7 @@ pub fn run(call: &ToolCall, text: Option<&str>, reach: &mut Reach<'_>) -> Ran {
             (result, None)
         }
         "flow" => (flow_tool(call, reach.flows.as_ref(), reach.forge.lang), None),
+        "skill" => (skill_tool(call, reach.skills, reach.forge.lang), None),
         "memory" => {
             let (result, write) = memory_tool(call, text, reach.memory, reach.output_tokens, reach.backend);
             (result, write.map(Written::Memory))

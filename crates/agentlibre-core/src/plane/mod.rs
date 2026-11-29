@@ -272,6 +272,9 @@ pub struct Run {
     pub search: Box<dyn Searcher + Send>,
     /// Where the memory of the workspace is (AGL-006).
     pub memory: Arc<dyn Home>,
+    /// The skills of the run, from `skills/` of the workspace and of the
+    /// user config (AGL-152, D1).
+    pub skills: crate::skills::Skills,
     /// What the model is told of its environment and of this agl (AGL-048).
     pub about: Option<String>,
     /// What stops a turn on this run (AGL-075): its turns run in its scope.
@@ -529,6 +532,8 @@ impl Run {
             let _ = session.append(Event::System { text: line, failed: false });
         }
         let about = opened_about(&settings, env, paths, project, plane_file.as_ref(), &workspace, &user_path);
+        // The skills of the run: the workspace's, then the config's (AGL-152, D1).
+        let skills = crate::skills::Skills::load(&workspace, &paths.config);
         // A run in a plane drives its flows on the daemon's holder for it
         // (AGL-118, D17): the daemon opens its plane and sets it here (D38).
         let flows = None;
@@ -551,6 +556,7 @@ impl Run {
             image_tokens,
             search,
             memory,
+            skills,
             about,
             stop,
             flows,
@@ -597,6 +603,7 @@ impl Run {
             whisper: &self.autostart as &dyn Transcriber,
             search: &*self.search,
             memory: &*self.memory,
+            skills: &self.skills,
             about: self.about.as_deref(),
             flows: self.flows.clone(),
             feed: Some(&mut self.queue),

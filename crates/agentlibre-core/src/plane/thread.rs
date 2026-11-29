@@ -761,6 +761,7 @@ mod tests {
                 auto_rehome: true,
                 lang: Lang::En,
             }),
+            skills: crate::skills::Skills::default(),
             about: None,
             stop: Stop::new(),
             queue: Queue::default(),

@@ -449,6 +449,20 @@ Plane (де йде робота над проєктом: його сесії, fo
         uk: "flows живуть у plane; ця сесія — у жодному",
     };
 
+    /// A `skill use` of a name no skill bears (AGL-152, D2).
+    pub const SKILLS_UNKNOWN: Msg = Msg {
+        en: "no skill `{name}`; `list` gives the names",
+        uk: "немає skill `{name}`; `list` дасть імена",
+    };
+
+    /// The `skill` tool asked of an empty house (AGL-152, D1).
+    pub const SKILLS_NONE: Msg = Msg {
+        en: "no skills; a folder `skills/<name>/SKILL.md` in the workspace \
+            or in the user config makes one",
+        uk: "жодних skills; папка `skills/<name>/SKILL.md` у workspace або в \
+            загальній конфігурації створить їх",
+    };
+
     /// A plane with no `flow.nix`, or one that declares nothing (AGL-118, D1).
     pub const FLOW_NONE: Msg = Msg {
         en: "no flows; `{file}` declares none",

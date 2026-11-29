@@ -21,6 +21,7 @@
       search = { };
       memory = { };
       flow = { };
+      skill = { };
     };
     answer = true;
     next.otherwise = "inference";

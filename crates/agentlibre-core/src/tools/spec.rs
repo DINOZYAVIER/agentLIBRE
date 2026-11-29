@@ -219,6 +219,11 @@ fn memory(call: &ToolCall) -> String {
     }
 }
 
+/// `skill`: the action and, for a `use`, the skill's name.
+fn skill(call: &ToolCall) -> String {
+    memory(call)
+}
+
 /// What a call did in one line (AGL-121, D15): the tool's own rule from
 /// the table, the first text argument's line for a tool of a Function.
 pub fn call_summary(call: &ToolCall) -> String {
@@ -227,7 +232,7 @@ pub fn call_summary(call: &ToolCall) -> String {
 
 /// The built-in tools, in the order the prompt and the grammar list them
 /// (AGL-067, D11).
-pub const SPECS: [Spec; 7] = [
+pub const SPECS: [Spec; 8] = [
     Spec {
         name: "bash",
         description: Cow::Borrowed("Run a shell command with `bash -c` in the workspace and return its \
@@ -463,6 +468,30 @@ pub const SPECS: [Spec; 7] = [
         ],
         outcomes: OK_FAIL,
         summary: first_line,
+    },
+    Spec {
+        name: "skill",
+        description: Cow::Borrowed("The workspace skills: knowledge folders `skills/<name>/SKILL.md`, \
+                      the workspace's first and the user config's beside it, indexed by \
+                      their one-line description above. `list` names them all; `use` brings \
+                      one's SKILL.md body and the paths of the files beside it. A skill is \
+                      instructions and material, not code to run: to run a script it names, \
+                      use `bash` by its path."),
+        params: &[
+            ParamSpec::of(
+                "action",
+                true,
+                Values::OneOf(&["list", "use"]),
+                Some("list or use."),
+            ),
+            ParamSpec::text(
+                "name",
+                false,
+                Some("For use: the skill's name as the index or `list` shows it."),
+            ),
+        ],
+        outcomes: OK_FAIL,
+        summary: skill,
     },
 ];
 

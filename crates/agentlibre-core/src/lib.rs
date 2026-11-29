@@ -24,6 +24,7 @@ pub mod phase;
 pub mod plane;
 pub mod search;
 pub mod session;
+pub mod skills;
 pub mod stop;
 pub mod strata;
 #[cfg(test)]

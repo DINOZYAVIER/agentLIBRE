@@ -309,6 +309,8 @@ pub struct Session {
     /// The memory index as this run of the session read it; `None` before
     /// that (AGL-047, D2).
     memory_index: Option<Option<String>>,
+    /// The skills index as this run of the session read it (AGL-152, D2).
+    skills_index: Option<Option<String>>,
     /// Told of every event appended (AGL-126, D10), but those whose appender
     /// tells them itself ([`Session::append_told`]).
     pub tap: Option<Tap>,
@@ -380,6 +382,7 @@ impl Session {
             file,
             prompt_inputs: BTreeMap::new(),
             memory_index: None,
+            skills_index: None,
             tap: None,
         };
         let mut header = json!({
@@ -633,6 +636,7 @@ impl Session {
             file,
             prompt_inputs,
             memory_index: None,
+            skills_index: None,
             tap: None,
         };
         if complete.len() < text.len() {
@@ -720,6 +724,17 @@ impl Session {
     /// cache is lost anyway (AGL-047, D2).
     pub fn renew_memory_index(&mut self) {
         self.memory_index = None;
+    }
+
+    /// The skills index for the prompt, read once like the memory's so that
+    /// the server's cache stands (AGL-152, D2).
+    pub fn skills_index(&mut self, read: impl FnOnce() -> Option<String>) -> Option<String> {
+        self.skills_index.get_or_insert_with(read).clone()
+    }
+
+    /// The next prompt reads the skills index anew, with the memory's.
+    pub fn renew_skills_index(&mut self) {
+        self.skills_index = None;
     }
 
     /// The directory where the whole output of the calls is kept, beside
