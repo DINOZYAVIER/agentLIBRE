@@ -12,6 +12,9 @@ mod search;
 mod server;
 pub use server::DEFAULT_LLAMA_URL;
 mod whisper;
+mod continue_on;
+
+pub use continue_on::{ContinueFile, ContinueOn};
 
 pub use repl::{Detail, ReplFile, ReplSettings};
 pub use search::{Search, SearchCa, SearchFile};
@@ -107,6 +110,9 @@ pub struct UserFile {
     /// with nothing to do before the daemon unloads it; 0 never (AGL-125, D6,
     /// D8).
     pub session_idle: Option<u64>,
+    /// `continue_on_error`: the wait and the ceiling of the auto `continue`
+    /// after a turn the server broke (AGL-142, D3).
+    pub continue_on_error: ContinueFile,
 }
 
 /// `session_idle` when it is not set: 15 minutes (AGL-125, D6).
@@ -121,18 +127,28 @@ pub struct ProjectFile {
     pub server: ServerFile,
     pub whisper: WhisperFile,
     pub search: SearchFile,
+    /// A project may want a shorter wait or no auto `continue` at all
+    /// (AGL-142, D3).
+    pub continue_on_error: ContinueFile,
 }
 
 impl ProjectFile {
     /// The project's settings of the evaluated `file` (`path`), its
     /// identity taken out already.
     pub fn from_section(mut file: Section, path: &Path) -> Result<ProjectFile, Error> {
-        file.check_keys(&["function", "server", "whisper", "search"])?;
+        file.check_keys(&[
+            "function",
+            "server",
+            "whisper",
+            "search",
+            "continue_on_error",
+        ])?;
         Ok(ProjectFile {
             function: file.string("function")?,
             server: ServerFile::parse(file.section("server")?, path)?,
             whisper: WhisperFile::parse(file.section("whisper")?, path)?,
             search: SearchFile::parse(file.section("search")?, path)?,
+            continue_on_error: ContinueFile::parse(file.section("continue_on_error")?, path)?,
         })
     }
 }
@@ -155,6 +171,7 @@ impl ProjectFile {
             server: self.server.over(&below.server),
             whisper: self.whisper.over(&below.whisper),
             search: self.search.over(&below.search),
+            continue_on_error: self.continue_on_error.over(&below.continue_on_error),
         }
     }
 }
@@ -217,7 +234,7 @@ impl UserFile {
         };
         file.check_keys(&[
             "function", "language", "server", "whisper", "search", "colors", "repl", "forge",
-            "models", "about", "bridge", "session_idle",
+            "models", "about", "bridge", "session_idle", "continue_on_error",
         ])?;
         let function = file.string("function")?;
         let language = file
@@ -258,6 +275,7 @@ impl UserFile {
         let session_idle = file
             .integer("session_idle")?
             .map(|seconds| u64::try_from(seconds).unwrap_or(0));
+        let continue_on_error = ContinueFile::parse(file.section("continue_on_error")?, path)?;
         let forge = match file.section("forge")? {
             None => ForgeFile::default(),
             Some(mut forge) => {
@@ -294,6 +312,7 @@ impl UserFile {
             models,
             bridge,
             session_idle,
+            continue_on_error,
         })
     }
 }
@@ -395,6 +414,9 @@ pub struct Settings {
     pub function: String,
     pub colors: Vec<(Role, Style)>,
     pub repl: ReplSettings,
+    /// The wait and the ceiling of the auto `continue` after a turn the
+    /// server broke (AGL-142, D3).
+    pub continue_on: ContinueOn,
     /// `about` of the user's settings (AGL-048).
     pub about: AboutFile,
 }
@@ -435,6 +457,7 @@ impl Settings {
             colors: user.colors.clone(),
             about: user.about.clone(),
             repl: ReplSettings::of(user),
+            continue_on: ContinueOn::of(&project.continue_on_error.over(&user.continue_on_error)),
         })
     }
 }

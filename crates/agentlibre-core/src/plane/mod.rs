@@ -365,6 +365,10 @@ impl Run {
             server: project.server.clone(),
             whisper: project.whisper.clone(),
             search: project.search.clone(),
+            // A `Workspace` carries server, whisper and search only, so a
+            // workspace's own `continue_on_error` stops here; the plane's and
+            // the user's reach the daemon by its own resolve (AGL-142, D3).
+            continue_on_error: settings::ContinueFile::default(),
         };
         // The plane's settings over the workspace's (D7).
         let layered = plane_settings.over(&workspace_settings);
