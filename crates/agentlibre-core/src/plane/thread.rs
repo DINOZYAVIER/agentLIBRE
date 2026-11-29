@@ -193,6 +193,14 @@ impl Queue {
     pub fn next_command(&mut self) -> Option<Command> {
         loop {
             if let Some(command) = self.inbox.take() {
+                // AGL-145, D7: what the run takes for its own turn leaves
+                // the inbox too — a gap told it, this take told nothing,
+                // and every client kept the number the push had raised.
+                if matches!(command, Command::Say { .. })
+                    && let Some(outbox) = &self.outbox
+                {
+                    let _ = outbox.send(Sent::Report(Report::Inbox(self.inbox.count())));
+                }
                 return Some(command);
             }
             (self.wake.as_mut()?.recv()).ok()?;
@@ -1116,5 +1124,25 @@ mod tests {
             }
         }
         assert_eq!(counts, [0], "the gap took the one message");
+    }
+
+    #[test]
+    fn a_message_taken_for_its_turn_tells_the_empty_inbox() {
+        // AGL-145, D7: the push raises every client's number, a gap's take
+        // erased it — but a message taken whole for its own turn did not,
+        // and the dock kept a waiting one that no longer waited.
+        let dir = TempDir::new();
+        let fake = Arc::new(Fake::default());
+        let handle = run(&dir, fake.clone()).start();
+        assert!(handle.send(say("first")));
+        let mut counts = Vec::new();
+        loop {
+            match handle.recv().unwrap() {
+                Sent::Report(Report::Inbox(n)) => counts.push(n),
+                Sent::Done(_) => break,
+                _ => {}
+            }
+        }
+        assert_eq!(counts, [0], "the take for the turn told the emptied inbox");
     }
 }
