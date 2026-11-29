@@ -255,6 +255,13 @@ fn run(args: Args, lang: Lang) -> Result<bool, Box<dyn std::error::Error>> {
     // The blocks the human opened or closed by hand (AGL-139, D5): a
     // session's own, forgotten with its past.
     let clicks = signal(HashMap::<(usize, char), bool>::new());
+    // The inbox panel over the field (AGL-145, D2, D3, D4): the messages
+    // that wait, whether the panel stands, which one the focus holds and
+    // whether that one is read whole.
+    let inbox = signal(Vec::<proto::InboxMessage>::new());
+    let panel = signal(false);
+    let focus = signal(0usize);
+    let whole = signal(false);
 
     // The user's settings, as the REPL reads them: the thinking, the longest
     // recording, the colors (D4, D8). A file that does not load is said, and
@@ -368,7 +375,22 @@ fn run(args: Args, lang: Lang) -> Result<bool, Box<dyn std::error::Error>> {
                     if let Sent::Report(Report::Transition(transition)) = &sent {
                         busy.set(transition.to != Phase::Ready);
                     }
+                    // AGL-145, D7: only the count is told; when the panel
+                    // stands on a different list, the list is asked again.
+                    if let Sent::Report(Report::Inbox(n)) = &sent
+                        && panel.get()
+                        && inbox.with(|inbox| inbox.len()) != *n
+                        && let Some(id) = session.get()
+                    {
+                        send(&out, &Request::Queue { session: id });
+                    }
                     chat.update(|chat| chat.sent(&sent));
+                }
+                // AGL-145, D5: the answer to `Queue` and to `Unqueue`.
+                Reply::Inbox { session: of, entries } if ours(&of) => {
+                    let last = entries.len().saturating_sub(1);
+                    focus.set(focus.get().min(last));
+                    inbox.set(entries);
                 }
                 Reply::Done {
                     session: of, done, ..
@@ -488,6 +510,10 @@ fn run(args: Args, lang: Lang) -> Result<bool, Box<dyn std::error::Error>> {
                     switching,
                     making,
                     clicks,
+                    inbox,
+                    panel,
+                    focus,
+                    whole,
                     drafts,
                     quit: quit.clone(),
                     repl,
@@ -591,6 +617,14 @@ struct State {
     making: Signal<Option<(String, String)>>,
     /// The blocks the human opened or closed by hand (AGL-139, D5).
     clicks: Signal<HashMap<(usize, char), bool>>,
+    /// The messages waiting in the run's inbox (AGL-145, D5).
+    inbox: Signal<Vec<proto::InboxMessage>>,
+    /// Whether the panel of the inbox stands (D2).
+    panel: Signal<bool>,
+    /// Which waiting message the panel's focus holds (D4).
+    focus: Signal<usize>,
+    /// Whether the focused message is read whole (D3).
+    whole: Signal<bool>,
     /// Whether the daemon drafts a dictation.
     drafts: Signal<bool>,
     quit: katarsa_app::Quit,
@@ -654,6 +688,10 @@ fn build(out: &Arc<Client>, state: State) -> Ui {
         switching,
         making,
         clicks,
+        inbox,
+        panel,
+        focus,
+        whole,
         drafts,
         quit,
         repl,
@@ -1096,6 +1134,23 @@ fn build(out: &Arc<Client>, state: State) -> Ui {
             },
         );
         let submit = submit.clone();
+        // The inbox panel over the field (AGL-145, D1, D3): up to three
+        // rows of the messages that wait, the newest at the bottom, what
+        // stands above them counted by `+N more`.
+        {
+            let shown = move || panel.get();
+            cx.show(Sty::column(), shown, move |cx| {
+                cx.keyed(
+                    Sty::column(),
+                    move || panel_lines(lang, &inbox.get(), focus.get(), whole.get()),
+                    |(at, _, _)| *at,
+                    move |cx, (_, text, focused)| {
+                        let node = cx.label(text.clone(), if *focused { Tone::Normal } else { Tone::Dim });
+                        cx.class(node, "chat.usage");
+                    },
+                );
+            });
+        }
         // Ctrl+Enter sends what the field holds (AGL-141, D4).
         let submit_now = submit.clone();
         let field = cx.area(
@@ -1154,7 +1209,53 @@ fn build(out: &Arc<Client>, state: State) -> Ui {
         };
         let take = pick.clone();
         let press = press.clone();
+        // AGL-145, D4: the panel's keys, taken before the field edits with
+        // them; `Ctrl-Q` and `Alt-Q` open and close the panel.
+        let session_of = session;
+        let out_of = Arc::clone(out);
         cx.on_field_key(field, move |key| {
+            if let KeyInput::Shortcut { letter: 'q', ctrl, alt, .. } = key.input && (ctrl || alt) {
+                let open = !panel.get();
+                panel.set(open);
+                whole.set(false);
+                if open && let Some(id) = session_of.get() {
+                    send(&out_of, &Request::Queue { session: id });
+                }
+                return true;
+            }
+            if panel.get() {
+                let last = inbox.with(|inbox| inbox.len().saturating_sub(1));
+                match key.input {
+                    KeyInput::Press { key: Key::Up, shift: true, .. } => {
+                        focus.set(focus.get().saturating_sub(1))
+                    }
+                    KeyInput::Press { key: Key::Down, shift: true, .. } => {
+                        focus.set((focus.get() + 1).min(last))
+                    }
+                    KeyInput::Press { key: Key::Right, shift: true, .. } => whole.set(true),
+                    KeyInput::Press { key: Key::Left, shift: true, .. } => whole.set(false),
+                    KeyInput::Shortcut { letter: 'g', alt: true, shift: false, .. } => focus.set(0),
+                    KeyInput::Shortcut { letter: 'g', alt: true, shift: true, .. } => focus.set(last),
+                    // `Ctrl-X`, which the field calls Cut, and `Alt-X`:
+                    // the focused message goes out of the inbox (AGL-145, D5).
+                    KeyInput::Cut
+                    | KeyInput::Shortcut { letter: 'x', ctrl: true, .. }
+                    | KeyInput::Shortcut { letter: 'x', alt: true, .. } => {
+                        let id = inbox.with(|inbox| inbox.get(focus.get()).map(|message| message.id));
+                        if let (Some(id), Some(session)) = (id, session_of.get()) {
+                            send(
+                                &out_of,
+                                &Request::Unqueue {
+                                    session,
+                                    target: proto::UnqueueTarget::One { id },
+                                },
+                            );
+                        }
+                    }
+                    _ => return false,
+                }
+                return true;
+            }
             // Ctrl+Enter: now. The turn that runs stops, and what the
             // field holds goes at once (AGL-141, D4).
             if let KeyInput::Press { key: Key::Enter, ctrl: true, .. } = key.input {
@@ -1503,6 +1604,55 @@ fn tool(cx: &mut Cx, at: usize, d: Draw) {
     });
 }
 
+/// How many rows the inbox panel of the chat shows (AGL-145, D3).
+const PANEL_ROWS: usize = 3;
+
+/// The panel's rows: one line of every waiting message, the focused one
+/// whole when it is read so, the window of `PANEL_ROWS` lines the focus
+/// stands in, and above it the count of what that window hides (D3).
+fn panel_lines(
+    lang: Lang,
+    inbox: &[proto::InboxMessage],
+    focus: usize,
+    whole: bool,
+) -> Vec<(usize, String, bool)> {
+    let mut lines: Vec<(usize, String, bool)> = Vec::new();
+    let mut focus_line = 0;
+    for (at, message) in inbox.iter().enumerate() {
+        let focused = at == focus;
+        let pieces: Vec<String> = if focused && whole {
+            message.text.lines().map(str::to_owned).collect()
+        } else {
+            vec![message.text.lines().next().unwrap_or_default().to_owned()]
+        };
+        for piece in pieces {
+            if focused {
+                focus_line = lines.len();
+            }
+            lines.push((at, piece, focused));
+        }
+    }
+    if lines.is_empty() {
+        let empty = tr!(lang, m::INBOX_EMPTY).trim_start().to_owned();
+        return vec![(0, empty, false)];
+    }
+    let first = (focus_line + 1)
+        .saturating_sub(PANEL_ROWS)
+        .min(lines.len().saturating_sub(PANEL_ROWS));
+    let mut rows: Vec<(usize, String, bool)> = Vec::new();
+    if first > 0 {
+        let more = tr!(lang, m::INBOX_MORE, n = first).trim_start().to_owned();
+        rows.push((0, more, false));
+    }
+    rows.extend(
+        lines[first..(first + PANEL_ROWS).min(lines.len())]
+            .iter()
+            .enumerate()
+            .map(|(at, (_, text, focused))| (at + 1, text.clone(), *focused)),
+    );
+    rows
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1536,3 +1686,4 @@ mod tests {
         assert!(args(&["--what"]).is_err());
     }
 }
+
