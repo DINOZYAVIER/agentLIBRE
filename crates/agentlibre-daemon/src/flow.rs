@@ -165,7 +165,7 @@ impl Daemon {
             text: wake.text.clone(),
             observer: entry.observer.take(),
         };
-        if entry.commands.send(command).is_ok() {
+        if entry.push(command) {
             entry.busy = true;
             // Of no client, and in its place among the commands that wait
             // for their end (D12).

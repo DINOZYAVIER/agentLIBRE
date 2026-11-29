@@ -9,6 +9,7 @@ use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::Mutex;
 use std::thread::{self, JoinHandle};
 
 use super::{Run, Text, Turn};
@@ -63,50 +64,157 @@ pub enum Command {
     Start,
 }
 
+/// A command that waits for the run, with the id its clients name it by
+/// (AGL-145, D5).
+struct Entry {
+    id: u64,
+    command: Command,
+}
+
+#[derive(Default)]
+struct Waiting {
+    entries: VecDeque<Entry>,
+    next: u64,
+}
+
+/// The inbox of a run, shared between its thread and the daemon (AGL-145,
+/// D5, D7): both see the same waiting commands and name them by the same
+/// ids, so a client's panel lists and deletes what the run draws from.
+#[derive(Clone, Default)]
+pub struct Inbox(Arc<Mutex<Waiting>>);
+
+impl Inbox {
+    /// Puts a command at the back; the id it is named by after that.
+    pub fn push(&self, command: Command) -> u64 {
+        let mut waiting = self.lock();
+        waiting.next += 1;
+        let id = waiting.next;
+        waiting.entries.push_back(Entry { id, command });
+        id
+    }
+
+    /// Takes the command at the front; none while the inbox is empty.
+    fn take(&self) -> Option<Command> {
+        self.lock().entries.pop_front().map(|entry| entry.command)
+    }
+
+    /// Takes the front command when it is a message of a surface, not a
+    /// flow's wake (AGL-141, D3); its text and media.
+    fn take_message(&self) -> Option<(String, Vec<Pending>)> {
+        let mut waiting = self.lock();
+        match waiting.entries.front() {
+            Some(Entry { command: Command::Say { observer: None, .. }, .. }) => {
+                match waiting.entries.pop_front().map(|entry| entry.command) {
+                    Some(Command::Say { message, attached, .. }) => Some((message, attached)),
+                    _ => None,
+                }
+            }
+            _ => None,
+        }
+    }
+
+    /// The messages that wait, the oldest first, with their ids (AGL-145, D5).
+    pub fn messages(&self) -> Vec<(u64, String)> {
+        self.lock()
+            .entries
+            .iter()
+            .filter_map(|entry| match &entry.command {
+                Command::Say { message, .. } => Some((entry.id, message.clone())),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// How many messages wait.
+    pub fn count(&self) -> usize {
+        self.messages().len()
+    }
+
+    /// Takes the message of this id out; whether it was there (AGL-145, D5).
+    pub fn drop_id(&self, id: u64) -> bool {
+        let mut waiting = self.lock();
+        let at = waiting
+            .entries
+            .iter()
+            .position(|entry| entry.id == id && matches!(entry.command, Command::Say { .. }));
+        match at {
+            Some(at) => waiting.entries.remove(at).is_some(),
+            None => false,
+        }
+    }
+
+    /// Takes every message out, and how many went: Ctrl-C clears the inbox
+    /// this way (AGL-145, D6).
+    pub fn clear(&self) -> usize {
+        let mut waiting = self.lock();
+        let before = waiting.entries.len();
+        waiting
+            .entries
+            .retain(|entry| !matches!(entry.command, Command::Say { .. }));
+        before - waiting.entries.len()
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, Waiting> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
+
 /// The commands' queue of a run, read on the run's thread (AGL-141, D1):
 /// between turns the run takes it whole; while a turn runs its step gaps
 /// take the messages that came, and the other commands wait for the end.
 #[derive(Default)]
 pub struct Queue {
-    /// The channel the commands come on; none before the run takes it.
-    inbox: Option<Receiver<Command>>,
-    /// What a step gap took that the turn does not take: the run takes it
-    /// first when the turn is over, before the channel again.
-    waiting: VecDeque<Command>,
+    /// The wake of the run's thread: a command came to the inbox (AGL-145, D5).
+    wake: Option<Receiver<()>>,
+    /// What waits for the run, shared with the daemon (D5).
+    inbox: Inbox,
+    /// Where the run tells what the inbox holds after a gap took some (D7).
+    outbox: Option<Sender<Sent>>,
 }
 
 impl Queue {
-    /// The command the run takes next: what a gap left, else the channel;
-    /// `None` when its senders are gone.
-    pub fn next_command(&mut self) -> Option<Command> {
-        self.waiting.pop_front().or_else(|| self.inbox.as_mut()?.recv().ok())
+    /// The inbox the run's commands come on; its thread wakes on `wake`.
+    pub fn with_inbox(inbox: Inbox, wake: Receiver<()>) -> Queue {
+        Queue { wake: Some(wake), inbox, outbox: None }
     }
 
-    /// The step gap's take (D1, D3): the channel drained, then its leading
-    /// messages — every message sent during the turn enters at this one
-    /// gap; a wake, a slash command and the rest wait. A stop asked before
-    /// the gap outranks them: the turn does not look (D4).
+    /// The inbox itself, for the daemon that shares it (AGL-145, D5).
+    pub fn inbox(&self) -> Inbox {
+        self.inbox.clone()
+    }
+
+    /// Where a gap tells what the inbox holds (D7).
+    pub fn set_outbox(&mut self, outbox: Sender<Sent>) {
+        self.outbox = Some(outbox);
+    }
+
+    /// The command the run takes next: what waits, else the next wake;
+    /// `None` when no one is left to wake it.
+    pub fn next_command(&mut self) -> Option<Command> {
+        loop {
+            if let Some(command) = self.inbox.take() {
+                return Some(command);
+            }
+            (self.wake.as_mut()?.recv()).ok()?;
+        }
+    }
+
+    /// The step gap's take (D1, D3): the leading messages — every message
+    /// sent during the turn enters at this one gap; a wake, a slash command
+    /// and the rest wait. A stop asked before the gap outranks them: the
+    /// turn does not look (D4). What is left of the inbox is told (D7).
     pub fn arrived(&mut self) -> Vec<(String, Vec<Pending>)> {
         if crate::stop::requested() {
             return Vec::new();
         }
-        self.drain();
         let mut came = Vec::new();
-        while matches!(self.waiting.front(), Some(Command::Say { observer: None, .. })) {
-            let Some(Command::Say { message, attached, .. }) = self.waiting.pop_front() else {
-                break;
-            };
-            came.push((message, attached));
+        while let Some(message) = self.inbox.take_message() {
+            came.push(message);
+        }
+        if !came.is_empty() && let Some(outbox) = &self.outbox {
+            let _ = outbox.send(Sent::Report(Report::Inbox(self.inbox.count())));
         }
         came
-    }
-
-    fn drain(&mut self) {
-        if let Some(inbox) = &self.inbox {
-            while let Ok(command) = inbox.try_recv() {
-                self.waiting.push_back(command);
-            }
-        }
     }
 }
 
@@ -177,7 +285,10 @@ impl SessionView {
 /// The surface's end of a run on its thread. Dropping it ends the thread
 /// once its command is done.
 pub struct Handle {
-    commands: Option<Sender<Command>>,
+    /// What the run's commands wait in, shared with whoever holds the
+    /// handle (AGL-145, D5).
+    inbox: Inbox,
+    wake: Option<Sender<()>>,
     sent: Option<Receiver<Sent>>,
     stop: Stop,
     thread: Option<JoinHandle<()>>,
@@ -187,7 +298,8 @@ pub struct Handle {
 /// its thread, for a daemon that sends from one thread and listens on
 /// another. Dropping the commands ends the thread once its command is done.
 pub struct Parts {
-    pub commands: Sender<Command>,
+    pub inbox: Inbox,
+    pub wake: Sender<()>,
     pub sent: Receiver<Sent>,
     pub stop: Stop,
     pub thread: JoinHandle<()>,
@@ -199,11 +311,17 @@ impl Handle {
         &self.stop
     }
 
+    /// The inbox the run takes its commands from (AGL-145, D5).
+    pub fn inbox(&self) -> &Inbox {
+        &self.inbox
+    }
+
     /// Sends a command; false when the run's thread is gone.
     pub fn send(&self, command: Command) -> bool {
-        self.commands
+        self.inbox.push(command);
+        self.wake
             .as_ref()
-            .is_some_and(|commands| commands.send(command).is_ok())
+            .is_some_and(|wake| wake.send(()).is_ok())
     }
 
     /// What the run sent next; `None` when its thread is gone.
@@ -220,7 +338,8 @@ impl Handle {
     /// The handle taken apart.
     pub fn into_parts(mut self) -> Parts {
         Parts {
-            commands: self.commands.take().expect("a handle's commands"),
+            inbox: self.inbox.clone(),
+            wake: self.wake.take().expect("a handle's wake"),
             sent: self.sent.take().expect("a handle's receiver"),
             stop: self.stop.clone(),
             thread: self.thread.take().expect("a handle's thread"),
@@ -244,7 +363,7 @@ impl Handle {
 
 impl Drop for Handle {
     fn drop(&mut self) {
-        self.commands.take();
+        self.wake.take();
         if let Some(thread) = self.thread.take() {
             let _ = thread.join();
         }
@@ -299,25 +418,29 @@ impl Run {
 
     /// Moves the run to a thread of its own (D7).
     pub fn start(self) -> Handle {
-        let (commands, inbox) = mpsc::channel();
+        let (wake, woken) = mpsc::channel();
         let (outbox, sent) = mpsc::channel();
         let stop = self.stop.clone();
+        let inbox = self.queue.inbox();
         let thread = thread::Builder::new()
             .name(format!("run {}", self.session.id))
-            .spawn(move || self.serve(inbox, outbox))
+            .spawn(move || self.serve(woken, outbox))
             .expect("a thread for the run");
         Handle {
-            commands: Some(commands),
+            inbox,
+            wake: Some(wake),
             sent: Some(sent),
             stop,
             thread: Some(thread),
         }
     }
 
-    fn serve(mut self, inbox: Receiver<Command>, outbox: Sender<Sent>) {
+    fn serve(mut self, woken: Receiver<()>, outbox: Sender<Sent>) {
         // The run reads its commands through the queue: a step gap takes
-        // its messages while a turn runs (AGL-141, D1).
-        self.queue.inbox = Some(inbox);
+        // its messages while a turn runs (AGL-141, D1), and the inbox tells
+        // after a gap what is left in it (AGL-145, D7).
+        self.queue.wake = Some(woken);
+        self.queue.set_outbox(outbox.clone());
         while let Some(command) = self.queue.next_command() {
             // `/new` leaves a session untapped.
             if self.session.tap.is_none() {
@@ -926,5 +1049,72 @@ mod tests {
             }
         };
         assert!(matches!(second.turn, Some(Ok(TurnEnd::Answer(_)))));
+    }
+
+    #[test]
+    fn a_message_taken_out_of_the_inbox_never_enters() {
+        // AGL-145, D5: what the panel deletes is gone — no entry at a gap,
+        // no turn of its own, nothing in the record.
+        let dir = TempDir::new();
+        let fake = Arc::new(Fake::default());
+        fake.hold.store(true, Ordering::SeqCst);
+        fake.scripted.store(true, Ordering::SeqCst);
+        let handle = run(&dir, fake.clone()).start();
+        assert!(handle.send(say("first")));
+        loop {
+            if matches!(handle.recv(), Some(Sent::Report(Report::Prefill))) {
+                break;
+            }
+        }
+        assert!(handle.send(say("second")));
+        thread::sleep(Duration::from_millis(30));
+        let waiting = handle.inbox().messages();
+        assert_eq!(waiting.len(), 1, "the message waits");
+        assert_eq!(waiting[0].1, "second");
+        assert!(handle.inbox().drop_id(waiting[0].0));
+        assert!(handle.inbox().messages().is_empty());
+        fake.hold.store(false, Ordering::SeqCst);
+        let first = loop {
+            if let Sent::Done(done) = handle.recv().unwrap() {
+                break done;
+            }
+        };
+        assert!(matches!(first.turn, Some(Ok(TurnEnd::Answer(_)))));
+        assert!(!first
+            .session
+            .events
+            .iter()
+            .any(|e| matches!(e, Event::User(t) if t == "second")));
+        assert!(handle.recv_timeout(Duration::from_millis(100)).is_none(), "no turn of its own");
+    }
+
+    #[test]
+    fn the_inbox_tells_what_is_left_after_a_gap() {
+        // AGL-145, D7: after a gap took the messages, the run tells the
+        // count that is left, so every client's number is the inbox's own.
+        let dir = TempDir::new();
+        let fake = Arc::new(Fake::default());
+        fake.hold.store(true, Ordering::SeqCst);
+        fake.scripted.store(true, Ordering::SeqCst);
+        let handle = run(&dir, fake.clone()).start();
+        assert!(handle.send(say("first")));
+        loop {
+            if matches!(handle.recv(), Some(Sent::Report(Report::Prefill))) {
+                break;
+            }
+        }
+        assert!(handle.send(say("second")));
+        thread::sleep(Duration::from_millis(30));
+        assert_eq!(handle.inbox().count(), 1);
+        fake.hold.store(false, Ordering::SeqCst);
+        let mut counts = Vec::new();
+        loop {
+            match handle.recv().unwrap() {
+                Sent::Report(Report::Inbox(n)) => counts.push(n),
+                Sent::Done(_) => break,
+                _ => {}
+            }
+        }
+        assert_eq!(counts, [0], "the gap took the one message");
     }
 }

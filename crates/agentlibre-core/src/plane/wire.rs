@@ -169,6 +169,7 @@ pub fn report(report: Report) -> wire::Report {
             stirred: s.stirred,
             reasoning: s.reasoning,
         }),
+        Report::Inbox(n) => wire::Report::Inbox(n),
         Report::Transition(t) => wire::Report::Transition(wire::Transition {
             from: phase(t.from),
             to: phase(t.to),

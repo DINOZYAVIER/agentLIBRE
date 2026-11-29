@@ -50,7 +50,7 @@ pub use flow::{FLOW_FILE, FlowDecl, FlowFile};
 pub use past::Past;
 pub use store::{PLANE_FILE, PlaneFile};
 
-pub use thread::{Command, Done, Handle, Parts, Queue, Sent, SessionView};
+pub use thread::{Command, Done, Handle, Inbox, Parts, Queue, Sent, SessionView};
 
 /// What a surface gives a turn on the run (AGL-067): where the reports go,
 /// and the few things it shows of the turn's start.

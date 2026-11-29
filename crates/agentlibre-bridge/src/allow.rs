@@ -33,7 +33,10 @@ pub fn allowed(request: &Request) -> bool {
         | Request::Flow { .. }
         | Request::Planes { .. }
         | Request::Functions { .. }
-        | Request::Function { .. } => false,
+        | Request::Function { .. }
+        // The inbox of a run has no panel on a device yet (AGL-145).
+        | Request::Queue { .. }
+        | Request::Unqueue { .. } => false,
     }
 }
 

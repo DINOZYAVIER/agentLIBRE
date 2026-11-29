@@ -73,6 +73,12 @@ pub enum Request {
         session: String,
         reasoning: Option<String>,
     },
+    /// The messages that wait in the session's run inbox, with the ids
+    /// their clients name them by (AGL-145, D5): the answer is `Inbox`.
+    Queue { session: String },
+    /// Takes messages out of that inbox (AGL-145, D5): `One` by its id,
+    /// `All` as Ctrl-C does; the answer is the new `Inbox`.
+    Unqueue { session: String, target: UnqueueTarget },
     /// The lines of a client's own commands, for the session's record
     /// (D13).
     Record {
@@ -117,6 +123,25 @@ pub enum Request {
         plane: Option<String>,
         verb: FunctionVerb,
     },
+}
+
+/// What `Unqueue` takes (AGL-145, D5).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "target", rename_all = "snake_case")]
+pub enum UnqueueTarget {
+    /// The one message of this id; refused when the inbox has no such id.
+    One { id: u64 },
+    /// Every message that waits.
+    All,
+}
+
+/// A message of a run's inbox, as `Queue` lists them (AGL-145, D5).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InboxMessage {
+    /// The id the run gave the message; `Unqueue` names it.
+    pub id: u64,
+    /// The text of the message; its media are not listed.
+    pub text: String,
 }
 
 /// A verb of a Function, as on the command line (AGL-126, D12).
@@ -214,6 +239,12 @@ pub enum Reply {
         session: String,
         done: Done,
         yours: bool,
+    },
+    /// The messages that wait in a session's run inbox (AGL-145, D5), the
+    /// oldest first; the answer to `Queue` and to `Unqueue`.
+    Inbox {
+        session: String,
+        entries: Vec<InboxMessage>,
     },
     /// A `Say` that came while a turn ran entered it at the next step gap
     /// (AGL-141, D1, D3): the message has no turn of its own, so the

@@ -568,6 +568,8 @@ impl Presenter {
             Report::PromptProgress(progress) => self.prompt_progress(progress),
             Report::PromptRead(prefill) => self.prompt_read(prefill),
             Report::Transition(transition) => self.transition(&transition),
+            // The inbox's count rides the dock's row, not the transcript.
+            Report::Inbox(_) => {}
             Report::Event(_)
             | Report::Prefill
             | Report::ActionStarted

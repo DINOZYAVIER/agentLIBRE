@@ -66,6 +66,10 @@ pub enum Report {
     StepStarted(StepRecord),
     /// A transition of the FSM during the turn (AGL-046).
     Transition(Transition),
+    /// The run's inbox holds this many messages now (AGL-145, D7): told at
+    /// a step gap that took some of them, so every client's count is the
+    /// inbox's own.
+    Inbox(usize),
 }
 
 /// Where the reports of a turn go (AGL-067, F3, D3): a closure, or a type

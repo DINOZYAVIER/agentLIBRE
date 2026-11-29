@@ -112,6 +112,8 @@ pub enum Report {
     PromptRead(Prefill),
     StepStarted(StepRecord),
     Transition(Transition),
+    /// The run's inbox holds this many messages (AGL-145, D7).
+    Inbox(usize),
 }
 
 /// An event of a session (the core's `Event`).

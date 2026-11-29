@@ -990,6 +990,10 @@ struct ReplTurn<'a> {
 
 impl Surface for ReplTurn<'_> {
     fn report(&mut self, report: Report) {
+        // AGL-145, D7: the inbox's own count, told by the run and the daemon.
+        if let Report::Inbox(waiting) = report {
+            self.dock.set_queued(waiting);
+        }
         show(self.presenter, self.control, report);
     }
 

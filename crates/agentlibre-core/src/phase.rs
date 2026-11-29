@@ -402,7 +402,9 @@ impl Observer {
             Report::Event(Event::Result { outcome, .. }) => PhaseEvent::ToolEnd(*outcome),
             Report::Event(Event::Answer(_)) => PhaseEvent::Answer,
             Report::Event(Event::CutOff(_)) => PhaseEvent::CutOff,
-            Report::Event(_) | Report::ThinkingDone | Report::Transition(_) => return None,
+            Report::Event(_) | Report::ThinkingDone | Report::Transition(_) | Report::Inbox(_) => {
+                return None
+            }
             Report::Prefill => {
                 self.step += 1;
                 PhaseEvent::StepStart

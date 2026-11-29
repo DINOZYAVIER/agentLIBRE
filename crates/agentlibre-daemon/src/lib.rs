@@ -30,7 +30,7 @@ use agentlibre_common::i18n::{Lang, m};
 use agentlibre_forge::memory::MemoryAction;
 use agentlibre_common::paths::Paths;
 use agentlibre_core::phase::Observer;
-use agentlibre_core::plane::{self, Command, Run, Sent, wire};
+use agentlibre_core::plane::{self, Command, Inbox, Run, Sent, wire};
 use agentlibre_core::session::Session;
 use agentlibre_common::settings::{ServerKind, Settings, UserFile};
 use agentlibre_core::stop::Stop;
@@ -299,7 +299,9 @@ struct Origin {
 
 /// A session's run in the daemon.
 struct Entry {
-    commands: Sender<Command>,
+    /// What the run's commands wait in, shared with the run (AGL-145, D5).
+    inbox: Inbox,
+    wake: Sender<()>,
     stop: Stop,
     opened: proto::Opened,
     /// The clients that opened it (D12) and those that follow it (D3).
@@ -328,6 +330,15 @@ struct Entry {
     /// The key of its server's idle clock (AGL-120, D2, D6): the engine's
     /// unit, whichever url the session reached it at, else that url.
     clock: String,
+}
+
+impl Entry {
+    /// Puts a command in the run's inbox and wakes its thread; false when
+    /// the run is gone (AGL-145, D5).
+    fn push(&mut self, command: Command) -> bool {
+        self.inbox.push(command);
+        self.wake.send(()).is_ok()
+    }
 }
 
 impl Daemon {

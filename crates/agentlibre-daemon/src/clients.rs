@@ -1,5 +1,6 @@
 //! The clients' half of the daemon: the connection, `request`'s parse and send, the asking (AGL-121, D28): split off `daemon/mod.rs`.
 
+use crate::session::{inbox_of, tell_inbox};
 use super::*;
 
 impl Daemon {
@@ -157,6 +158,34 @@ impl Daemon {
                     }
                 });
                 None
+            }
+            // The inbox of a session's run: what waits in it, with the ids
+            // `Unqueue` names (AGL-145, D5).
+            Request::Queue { session } => {
+                let state = self.lock();
+                match state.sessions.get(&session) {
+                    Some(entry) => Some(Reply::Inbox { session, entries: inbox_of(entry) }),
+                    None => refused(Error::NoSession { id: session }),
+                }
+            }
+            Request::Unqueue { session, target } => {
+                let mut state = self.lock();
+                let entries = match state.sessions.get_mut(&session) {
+                    None => return refused(Error::NoSession { id: session }),
+                    Some(entry) => {
+                        match target {
+                            proto::UnqueueTarget::One { id } => {
+                                entry.inbox.drop_id(id);
+                            }
+                            proto::UnqueueTarget::All => {
+                                entry.inbox.clear();
+                            }
+                        }
+                        inbox_of(entry)
+                    }
+                };
+                tell_inbox(&mut state, &session);
+                Some(Reply::Inbox { session, entries })
             }
             // `stop` and `answer` have no reply: a client sends them from any
             // of its threads while another waits for a reply.

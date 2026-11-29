@@ -4,6 +4,29 @@ use super::*;
 
 use super::flow::Message;
 
+/// The inbox's messages as the wire names them (AGL-145, D5).
+pub(crate) fn inbox_of(entry: &Entry) -> Vec<proto::InboxMessage> {
+    entry
+        .inbox
+        .messages()
+        .into_iter()
+        .map(|(id, text)| proto::InboxMessage { id, text })
+        .collect()
+}
+
+/// Tells the session's subscribers, and those of every session, how many
+/// messages wait in its run's inbox (AGL-145, D7).
+pub(crate) fn tell_inbox(state: &mut State, id: &str) {
+    let Some(entry) = state.sessions.get(id) else { return };
+    let sent = proto::Sent::Report(proto::Report::Inbox(entry.inbox.count()));
+    let mut targets: HashSet<u64> = entry.subscribers.clone();
+    targets.extend(state.everyone.iter().copied());
+    for client in targets {
+        let Some(to) = state.clients.get(&client) else { continue };
+        write(&to.out, &Reply::Sent { session: id.to_owned(), sent: sent.clone() });
+    }
+}
+
 impl Daemon {
     /// A command that is not a turn.
     pub(super) fn plain(&self, client: u64, session: &str, command: Command, lang: Lang) -> Option<Reply> {
@@ -49,11 +72,17 @@ impl Daemon {
             Command::Say { message, .. } => Some(message.clone()),
             _ => None,
         };
-        entry.commands.send(command).map_err(|_| Error::Core(CoreError::PlaneGone))?;
+        let message = text.is_some();
+        entry.push(command);
         entry.busy |= busy;
         entry.origins.push_back(Origin { client, text });
         if answer && let Some(client) = state.clients.get(&client) {
             write(&client.out, &Reply::Ok);
+        }
+        // AGL-145, D7: the inbox gained a message, and every client that
+        // counts them hears the new number.
+        if message {
+            tell_inbox(&mut state, session);
         }
         Ok(())
     }
@@ -238,7 +267,8 @@ impl Daemon {
                 dir: project.dir.clone(),
             });
         let entry = Entry {
-            commands: parts.commands,
+            inbox: parts.inbox,
+            wake: parts.wake,
             stop: parts.stop,
             opened: reply.clone(),
             holders: if hold { HashSet::from([client]) } else { HashSet::new() },
@@ -749,6 +779,74 @@ mod tests {
                 }
                 Reply::Sent { .. } => {}
                 other => panic!("not entered: {other:?}"),
+            }
+        }
+    }
+
+    #[test]
+    fn the_inbox_lists_what_waits_and_gives_it_up() {
+        // AGL-145, D5, D7: a message that waits for a held turn is listed
+        // with the id `Unqueue` names, and every client that follows the
+        // session hears its count, once for the message and once for its
+        // taking out.
+        let dir = TempDir::new();
+        let (paths, socket) = crate::tests::daemon(&dir);
+        let project = dir.0.join("project");
+        std::fs::create_dir_all(&project).unwrap();
+        std::fs::write(
+            paths.config.join("settings.nix"),
+            format!(
+                r#"{{ agl, ... }}: {{ function = "fixture-minimal"; server.llama = {{ url = "{}"; external = true; }}; }}"#,
+                crate::tests::holding_server()
+            ),
+        )
+        .unwrap();
+        let (mut first, _) = Client::new(&socket, proto::VERSION);
+        let Reply::Opened(opened) = first.ask(&open(&project, None)) else {
+            panic!("not opened")
+        };
+        let id = opened.session.id;
+        proto::send(&mut first.out, &say(&id, "first")).unwrap();
+        until_step(&mut first);
+        let (mut second, _) = Client::new(&socket, proto::VERSION);
+        proto::send(&mut second.out, &say(&id, "second")).unwrap();
+        let Reply::Ok = second.next() else { panic!("no ok") };
+        // The first client, which follows its session, hears the count.
+        assert!(inbox_counts(&mut first, 1), "no count of one");
+        // The list, and the id that names the message.
+        let Reply::Inbox { entries, session } = second.ask(&Request::Queue { session: id.clone() })
+        else {
+            panic!("no inbox")
+        };
+        assert_eq!(session, id);
+        assert_eq!(entries.len(), 1, "{entries:?}");
+        assert_eq!(entries[0].text, "second");
+        let waiting = entries[0].id;
+        let Reply::Inbox { entries, .. } = second.ask(&Request::Unqueue {
+            session: id.clone(),
+            target: proto::UnqueueTarget::One { id: waiting },
+        }) else {
+            panic!("no inbox")
+        };
+        assert!(entries.is_empty(), "{entries:?}");
+        assert!(inbox_counts(&mut first, 0), "no count of none");
+    }
+
+    /// Reads `client` until it hears the inbox hold `n` messages; false when
+    /// a turn ended first (AGL-145, D7).
+    fn inbox_counts(client: &mut Client, n: usize) -> bool {
+        loop {
+            match client.next() {
+                Reply::Sent {
+                    sent: proto::Sent::Report(proto::Report::Inbox(what)),
+                    ..
+                } => {
+                    if what == n {
+                        return true;
+                    }
+                }
+                Reply::Done { .. } => return false,
+                _ => {}
             }
         }
     }
