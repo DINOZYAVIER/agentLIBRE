@@ -324,6 +324,12 @@ impl Daemon {
                 engine: Arc::clone(&engine),
                 dir: project.dir.clone(),
             });
+        // AGL-147, D4: resuming a session whose turn was left unfinished
+        // arms the wait; its seconds are what the feed is told.
+        let auto_secs = (resumed
+            && reply.session.unfinished.is_some()
+            && settings.continue_on.max > 0)
+            .then_some(settings.continue_on.after.as_secs() as u32);
         let entry = Entry {
             inbox: parts.inbox,
             wake: parts.wake,
@@ -342,12 +348,20 @@ impl Daemon {
             engine,
             project_dir: project.dir.clone(),
             clock: clock_key.clone(),
-            auto: None,
-            auto_row: 0,
+            // AGL-147, D4: a turn the daemon's death cut says so when the
+            // session comes back and continues after the wait — the rule,
+            // the ceiling and the feed of AGL-142, armed once at the load;
+            // a word of the human or a Ctrl-C takes it away as ever.
+            auto: auto_secs.map(|_| Instant::now() + settings.continue_on.after),
+            auto_row: u32::from(auto_secs.is_some()),
             continue_on: settings.continue_on,
         };
         let mut state = self.lock();
         state.sessions.insert(id.clone(), entry);
+        if let Some(secs) = auto_secs {
+            // The countdown of the armed wait rides the feed (AGL-142, D4).
+            tell_auto(&mut state, &id, secs);
+        }
         if let Some(dir) = &plane_dir {
             state.follow(dir, &id, true);
         }
@@ -1287,5 +1301,60 @@ mod tests {
         assert!(until_user(&mut client, "Continue."), "no auto continue");
         until_done(&mut client);
         assert!(client.quiet(700), "a countdown stood past its ceiling");
+    }
+
+    /// A turn the daemon's death cut says so when the session comes back
+    /// and continues after the wait (AGL-147, D4): the wait of AGL-142,
+    /// armed at the load of an unfinished turn, rides the feed and fires.
+    #[test]
+    fn resuming_an_unfinished_turn_arms_the_continue() {
+        let dir = TempDir::new();
+        // `session_idle = 1`: the reload below finds no entry, so the wait
+        // it arms is the load's own, not a row left in a living one.
+        let (paths, socket) = daemon(&dir);
+        let project = dir.0.join("project");
+        std::fs::create_dir_all(&project).unwrap();
+        std::fs::write(
+            paths.config.join("settings.nix"),
+            format!(
+                r#"{{ agl, ... }}: {{ function = "fixture-minimal"; session_idle = 1; continue_on_error = {{ after = 1; max = 3; }}; server.llama = {{ url = "{}"; external = true; }}; }}"#,
+                crate::tests::failing_server()
+            ),
+        )
+        .unwrap();
+        let (mut client, _) = Client::new(&socket, proto::VERSION);
+        let Reply::Opened(opened) = client.ask(&open(&project, None)) else {
+            panic!("not opened")
+        };
+        let id = opened.session.id;
+        // The turn fails without an answer: the session is left unfinished.
+        proto::send(&mut client.out, &say(&id, "one")).unwrap();
+        let done = until_done(&mut client);
+        assert!(matches!(done.turn, Some(Err(_))), "{done:?}");
+        // The session goes unloaded: the next load reads it off the disk.
+        // (The failed turn's own wait rides the feed meanwhile, D4 of AGL-142.)
+        assert_eq!(client.answer(&Request::Close { session: id.clone() }), Reply::Ok);
+        let since = Instant::now();
+        loop {
+            let Reply::Sessions { sessions } = client.answer(&Request::Sessions) else {
+                panic!()
+            };
+            if sessions.is_empty() {
+                break;
+            }
+            assert!(since.elapsed() < Duration::from_secs(10), "it was never unloaded");
+            thread::sleep(Duration::from_millis(50));
+        }
+        // The reload of the unfinished turn arms the wait (D4)...
+        let (mut again, _) = Client::new(&socket, proto::VERSION);
+        // The armed wait's countdown can ride ahead of the `Opened` word.
+        let Reply::Opened(resumed) = again.answer(&open(&project, Some(id.clone()))) else {
+            panic!("not reloaded")
+        };
+        assert!(resumed.resumed);
+        // The wait armed at the load rides the feed and fires: the cut
+        // turn says `continue` by itself (the `Auto` rows below are its
+        // countdown, its end and the row of the turn it takes).
+        assert!(until_user(&mut again, "Continue."), "no auto continue");
     }
 }
