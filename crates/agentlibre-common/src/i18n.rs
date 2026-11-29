@@ -350,6 +350,12 @@ Search (`search` of the user's settings.nix):
         uk: "agl memory list|show <назва>|remove <назва> [--yes] [--plane <назва>]",
     };
 
+    /// The usage of `agl skills` (AGL-152).
+    pub const HELP_SKILLS_USAGE: Msg = Msg {
+        en: "agl skills list|show <name>",
+        uk: "agl skills list|show <назва>",
+    };
+
     /// The usage of `agl plane` (AGL-077, D11).
     pub const HELP_PLANE_USAGE: Msg = Msg {
         en: "agl plane new <name> [--empty]|list|show [<name>]|rename <old> <new>\n\
@@ -538,6 +544,20 @@ Memory (the entries of the project, `memory/` of its store):
   memory show <назва>            увесь текст запису
   memory remove <назва> [--yes]  видалити запис і його рядок; спершу питає, бо
                                  нічим його не повернути",
+    };
+
+    /// The section of `agl skills` in the help (AGL-152).
+    pub const HELP_SKILLS: Msg = Msg {
+        en: "\
+Skills (folders `skills/<name>/SKILL.md` of the workspace and of the user
+config; the nearer of two of one name stands):
+  skills list         the names and descriptions the run is given
+  skills show <name>  the whole SKILL.md of a skill and the files beside it",
+        uk: "\
+Skills (папки `skills/<name>/SKILL.md` робочої області та загальної
+конфігурації; ближча з двох одного й того самого імені й стоїть):
+  skills list         імена й описи, які даються запуску
+  skills show <назва>  увесь SKILL.md та файли його папки",
     };
 
     /// The usage of `agl send` (AGL-125, D5).
@@ -1552,6 +1572,18 @@ Forge (сховище артефактів робочої області, agentL
     pub const CMD_MEMORY: Msg = Msg {
         en: "the workspace memory: list, show <name> or remove <name>",
         uk: "пам'ять робочої області: list, show <назва> або remove <назва>",
+    };
+
+    /// `/skills` in the help (AGL-152).
+    pub const CMD_SKILLS: Msg = Msg {
+        en: "the workspace skills: list or show <name>",
+        uk: "skills робочої області: list або show <назва>",
+    };
+
+    /// `/skills` with no action, or with one it does not take (AGL-152).
+    pub const SKILLS_USAGE: Msg = Msg {
+        en: "usage: /skills list or /skills show <name>",
+        uk: "використання: /skills list або /skills show <назва>",
     };
 
     /// `/memory` with no action, or with one it does not take (AGL-060).

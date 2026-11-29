@@ -5,12 +5,13 @@ use crate::cli::args::HelpTopic;
 use agentlibre_common::i18n::{Lang, Msg, m};
 
 /// The usage and the section of each command, in the order of the help.
-const COMMANDS: [(HelpTopic, Msg, Msg); 13] = [
+const COMMANDS: [(HelpTopic, Msg, Msg); 14] = [
     (HelpTopic::Init, m::HELP_INIT_USAGE, m::HELP_INIT),
     (HelpTopic::Server, m::HELP_SERVER_USAGE, m::HELP_SERVER),
     (HelpTopic::Function, m::HELP_FUNCTION_USAGE, m::HELP_FUNCTION),
     (HelpTopic::Search, m::HELP_SEARCH_USAGE, m::HELP_SEARCH),
     (HelpTopic::Memory, m::HELP_MEMORY_USAGE, m::HELP_MEMORY),
+    (HelpTopic::Skills, m::HELP_SKILLS_USAGE, m::HELP_SKILLS),
     (HelpTopic::Plane, m::HELP_PLANE_USAGE, m::HELP_PLANE),
     (HelpTopic::Session, m::HELP_SESSION_USAGE, m::HELP_SESSION),
     (HelpTopic::Send, m::HELP_SEND_USAGE, m::HELP_SEND),

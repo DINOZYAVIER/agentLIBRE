@@ -20,3 +20,4 @@ pub mod search;
 pub mod send;
 pub mod serve;
 pub mod session;
+pub mod skills;

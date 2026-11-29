@@ -38,7 +38,7 @@ pub struct Slash {
 }
 
 /// The slash commands, in the order `/help` lists them (AGL-121, D9).
-pub const SLASH: [Slash; 14] = [
+pub const SLASH: [Slash; 15] = [
     Slash { name: "/quit", prints: false, asks: false, surfaces: BOTH },
     Slash { name: "/exit", prints: false, asks: false, surfaces: BOTH },
     Slash { name: "/help", prints: true, asks: false, surfaces: BOTH },
@@ -47,6 +47,7 @@ pub const SLASH: [Slash; 14] = [
     Slash { name: "/attach", prints: false, asks: false, surfaces: BOTH },
     Slash { name: "/remember", prints: false, asks: false, surfaces: BOTH },
     Slash { name: "/memory", prints: false, asks: true, surfaces: BOTH },
+    Slash { name: "/skills", prints: true, asks: false, surfaces: BOTH },
     Slash { name: "/rename", prints: false, asks: false, surfaces: BOTH },
     Slash { name: "/new", prints: false, asks: false, surfaces: BOTH },
     Slash { name: "/compact", prints: false, asks: false, surfaces: BOTH },
@@ -125,6 +126,31 @@ pub fn look_of(memory: Memory) -> proto::Look {
     }
 }
 
+/// What `/skills` asks for at a prompt (AGL-152): like `/memory`'s, but
+/// without a removal — a skill is a folder its owner deletes by hand.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Skill {
+    List,
+    Show { name: String },
+}
+
+/// Reads the words after `skills`, of the command line and of `/skills`.
+pub fn skill(words: impl IntoIterator<Item = String>) -> Result<Skill, Usage> {
+    let mut words = words.into_iter();
+    let action = words.next().ok_or_else(|| Usage::Missing("skills".into()))?;
+    let parsed = match action.as_str() {
+        "list" => Skill::List,
+        "show" => Skill::Show {
+            name: words.next().ok_or_else(|| Usage::Missing("show".into()))?,
+        },
+        _ => return Err(Usage::Unknown(action)),
+    };
+    match words.next() {
+        Some(extra) => Err(Usage::Unknown(extra)),
+        None => Ok(parsed),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -149,6 +175,16 @@ mod tests {
             memory(words("remove --yes tea")),
             Ok(Memory::Remove { name: "tea".into(), yes: true })
         );
+    }
+
+    #[test]
+    fn skills_read_their_two_actions() {
+        assert_eq!(skill(words("list")), Ok(Skill::List));
+        assert_eq!(skill(words("show tea")), Ok(Skill::Show { name: "tea".into() }));
+        assert_eq!(skill(words("")), Err(Usage::Missing("skills".into())));
+        assert_eq!(skill(words("show")), Err(Usage::Missing("show".into())));
+        assert_eq!(skill(words("remove tea")), Err(Usage::Unknown("remove".into())));
+        assert_eq!(skill(words("list now")), Err(Usage::Unknown("now".into())));
     }
 
     #[test]

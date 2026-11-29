@@ -12,7 +12,7 @@ use agentlibre_proto::{self as proto, Done, SessionView, Text, Told, TurnEnd};
 use crate::Setup;
 use agentlibre_surface::attach;
 use agentlibre_common::media::{Pending, Source};
-use agentlibre_surface::commands::{self, Memory, look_of, memory};
+use agentlibre_surface::commands::{self, Memory, Skill, look_of, memory, skill};
 use crate::report::StderrReport;
 use crate::error::Error;
 use agentlibre_common::i18n::{Lang, m};
@@ -30,6 +30,7 @@ pub fn run(setup: Setup) -> Result<ExitCode, Error> {
         remote,
         opened,
         lang,
+        paths,
         ..
     } = setup;
     let facts = Facts {
@@ -134,6 +135,31 @@ pub fn run(setup: Setup) -> Result<ExitCode, Error> {
                         said.tell(of_said(done)?, lang)?;
                     }
                 },
+                // `/skills` reads the folders here, as `agl skills` does:
+                // the workspace's and the config's, no session, no model (AGL-152).
+                "/skills" => {
+                    let skills = agentlibre_common::skills::Skills::load(
+                        std::path::Path::new(&opened.workspace),
+                        &paths.config,
+                    );
+                    match skill(message.split_whitespace().skip(1).map(str::to_owned)) {
+                        Err(_) => said.fail(tr!(lang, m::SKILLS_USAGE).to_string()),
+                        Ok(Skill::List) => {
+                            let text = skills
+                                .index()
+                                .unwrap_or_else(|| tr!(lang, m::SKILLS_NONE).to_string());
+                            outln!("{text}");
+                            said.output.push(text);
+                        }
+                        Ok(Skill::Show { name }) => match skills.show(&name) {
+                            Some(text) => {
+                                outln!("{text}");
+                                said.output.push(text);
+                            }
+                            None => said.fail(tr!(lang, m::SKILLS_UNKNOWN, name = name).to_string()),
+                        },
+                    }
+                }
                 "/attach" => {
                     let path = unquote(message["/attach".len()..].trim());
                     if path.is_empty() {

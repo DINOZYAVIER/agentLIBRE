@@ -259,6 +259,11 @@ fn run(
             let cwd = std::env::current_dir().map_err(Error::CurrentDir)?;
             return cli::memory::run(action, plane, &user, &paths, &cwd, *lang);
         }
+        Command::Skill(action) => {
+            let (paths, user) = loaded?;
+            let cwd = std::env::current_dir().map_err(Error::CurrentDir)?;
+            return cli::skills::run(action, &user, &paths, &cwd, *lang);
+        }
         Command::Plane(action) => {
             let (paths, _) = loaded?;
             let cwd = std::env::current_dir().map_err(Error::CurrentDir)?;

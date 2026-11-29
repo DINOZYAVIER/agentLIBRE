@@ -24,7 +24,6 @@ pub mod phase;
 pub mod plane;
 pub mod search;
 pub mod session;
-pub mod skills;
 pub mod stop;
 pub mod strata;
 #[cfg(test)]
@@ -33,3 +32,7 @@ pub mod tools;
 pub mod weights;
 pub mod whisper;
 pub mod wsl;
+
+// The skills loader lives in common (AGL-152): the REPL reads it too, and common
+// is the one crate below both core and the REPL's link (AGL-131, D4).
+pub use agentlibre_common::skills;

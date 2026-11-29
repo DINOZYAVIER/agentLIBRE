@@ -230,7 +230,7 @@ fn walk(dir: &Path, root: &Path, depth: u32, files: &mut Vec<String>) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use agentlibre_common::testutil::TempDir;
+    use crate::testutil::TempDir;
 
     /// A skill folder of given frontmatter lines and body.
     fn make(root: &Path, name: &str, front: &str, body: &str) {

@@ -44,7 +44,7 @@ use agentlibre_common::media::{Kind, Pending, Source};
 use agentlibre_common::reasoning::ReasoningLevel;
 pub use agentlibre_surface::daemon::Functions;
 use agentlibre_common::paths::Paths;
-use agentlibre_surface::commands::{Memory, look_of, memory};
+use agentlibre_surface::commands::{Memory, Skill, look_of, memory, skill};
 use agentlibre_common::tty::is_yes;
 use crate::error::Error;
 use agentlibre_surface::words as texts;
@@ -605,6 +605,37 @@ impl Input {
                 drop(inner);
                 self.control.wake.notify_all();
                 true
+            }
+            // `/skills` (AGL-152): like `agl skills`, it reads the workspace's
+            // and the config's `skills/` here, no daemon and no model; it is
+            // read-only, so unlike `/memory` it does not wait for a turn.
+            "/skills" => {
+                let words = trimmed.split_whitespace().skip(1).map(str::to_owned);
+                match skill(words) {
+                    Err(_) => self.notice(tr!(self.lang, m::SKILLS_USAGE), Notice::Usage),
+                    Ok(action) => {
+                        let skills = agentlibre_common::skills::Skills::load(
+                            &self.workspace,
+                            &self.paths.config,
+                        );
+                        match action {
+                            Skill::List => {
+                                let text = skills.index().unwrap_or_else(|| {
+                                    tr!(self.lang, m::SKILLS_NONE).to_string()
+                                });
+                                self.notice(&text, Notice::Info);
+                            }
+                            Skill::Show { name } => match skills.show(&name) {
+                                Some(text) => self.notice(&text, Notice::Info),
+                                None => self.notice(
+                                    &tr!(self.lang, m::SKILLS_UNKNOWN, name = name),
+                                    Notice::Failure,
+                                ),
+                            },
+                        }
+                    }
+                }
+                false
             }
             // `/plane [<name>]` (AGL-077, D12): the main thread says the
             // planes, or checks the plane and leaves the session for a new
@@ -3148,6 +3179,28 @@ mod tests {
             .as_deref()
             .is_some_and(|o| o.contains(&dir.join("mine.nix").display().to_string())));
         assert!(inner.commands[1].failed);
+    }
+
+    /// AGL-152: `/skills` reads the workspace's `skills/` here, no daemon:
+    /// `list` gives the index, `show` the body, a bare word the usage.
+    #[test]
+    fn skills_read_the_workspace_folders() {
+        let f = fixture();
+        let dir = f.dir.join("skills/mine");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("SKILL.md"), "---\nname: mine\ndescription: a skill\n---\nthe body\n").unwrap();
+        f.type_text("/skills list");
+        f.input.key(Key::Enter);
+        assert!(f.output().contains("- mine: a skill"), "{}", f.output());
+        f.type_text("/skills show mine");
+        f.input.key(Key::Enter);
+        assert!(f.output().contains("the body"));
+        f.type_text("/skills show absent");
+        f.input.key(Key::Enter);
+        assert!(f.output().contains("no skill `absent`"));
+        f.type_text("/skills");
+        f.input.key(Key::Enter);
+        assert!(f.output().contains("usage: /skills list"));
     }
 
     /// AGL-102, D3: `/function new` copies to the workspace's `functions/`,

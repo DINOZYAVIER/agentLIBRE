@@ -3,6 +3,7 @@
 use std::ffi::OsString;
 
 use agentlibre_common::reasoning::ReasoningLevel;
+pub use agentlibre_surface::commands::Skill;
 use crate::cli::bridge::BridgeAction;
 use crate::cli::forge::ForgeAction;
 use crate::error::Error;
@@ -33,6 +34,9 @@ pub enum Command {
     Search(SearchAction),
     /// `agl memory list|show|remove` (AGL-060).
     Memory(MemoryAction),
+    /// `agl skills list|show <name>` (AGL-152): the skills of the project's
+    /// workspace and of the user config, read with no session and no model.
+    Skill(Skill),
     /// `agl plane new|list|show|rename|add|remove|delete` (AGL-077, D11).
     Plane(PlaneAction),
     /// `agl session show <id|name|last>` (AGL-063, D3).
@@ -64,6 +68,7 @@ pub enum HelpTopic {
     Function,
     Search,
     Memory,
+    Skills,
     Plane,
     Session,
     Send,
@@ -97,6 +102,17 @@ pub fn memory_action(words: impl IntoIterator<Item = String>) -> Result<MemoryAc
         Err(Usage::Unknown(word)) => Err(Error::UnknownOption(word)),
         Err(Usage::Repeated(word)) => Err(Error::RepeatedOption(word)),
     }
+}
+
+/// Reads the words after `skills` of the command line: the surface's parser
+/// (AGL-152) with the terminal's errors.
+pub fn skill_action(words: impl IntoIterator<Item = String>) -> Result<Skill, Error> {
+    use agentlibre_surface::commands::{Usage, skill};
+    skill(words).map_err(|usage| match usage {
+        Usage::Missing(word) => Error::MissingValue(word),
+        Usage::Unknown(word) => Error::UnknownOption(word),
+        Usage::Repeated(word) => Error::RepeatedOption(word),
+    })
 }
 
 /// `agl plane …` (AGL-077, D11): a directory is the current one when it
@@ -292,6 +308,7 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, Error>
         Some("function") => HelpTopic::Function,
         Some("search") => HelpTopic::Search,
         Some("memory") => HelpTopic::Memory,
+        Some("skills") => HelpTopic::Skills,
         Some("plane") => HelpTopic::Plane,
         Some("session") => HelpTopic::Session,
         Some("send") => HelpTopic::Send,
@@ -321,6 +338,10 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, Error>
         HelpTopic::Memory => {
             let words = args.map(text).collect::<Result<Vec<_>, _>>()?;
             memory_action(words).map(Command::Memory)
+        }
+        HelpTopic::Skills => {
+            let words = args.map(text).collect::<Result<Vec<_>, _>>()?;
+            skill_action(words).map(Command::Skill)
         }
         HelpTopic::Plane => plane_args(args),
         HelpTopic::Session => session_args(args),
@@ -978,6 +999,20 @@ mod tests {
     }
 
     #[test]
+    fn skills_commands() {
+        // AGL-152: the two reads, and no removal — a skill is a folder.
+        assert_eq!(parse_strs(&["skills", "list"]).unwrap(), Command::Skill(Skill::List));
+        assert_eq!(
+            parse_strs(&["skills", "show", "tea"]).unwrap(),
+            Command::Skill(Skill::Show { name: "tea".into() })
+        );
+        assert_eq!(
+            parse_strs(&["skills", "--help"]).unwrap(),
+            Command::Help(HelpTopic::Skills)
+        );
+    }
+
+    #[test]
     fn memory_commands() {
         // AGL-060, D2, D3.
         assert_eq!(
@@ -1232,7 +1267,7 @@ mod tests {
     fn the_help_of_a_command() {
         // AGL-061: no action (D2, D4), `-h` or `--help` in the place of the
         // action or of an option (D6), after the type of `forge new` (D5).
-        let cases: [(&[&str], HelpTopic); 30] = [
+        let cases: [(&[&str], HelpTopic); 34] = [
             (&["init", "--help"], HelpTopic::Init),
             (&["init", "-h"], HelpTopic::Init),
             (&["server"], HelpTopic::Server),
@@ -1253,6 +1288,10 @@ mod tests {
             (&["memory", "show", "tea", "--help"], HelpTopic::Memory),
             (&["memory", "remove", "--help"], HelpTopic::Memory),
             (&["memory", "remove", "tea", "--help"], HelpTopic::Memory),
+            (&["skills"], HelpTopic::Skills),
+            (&["skills", "-h"], HelpTopic::Skills),
+            (&["skills", "list", "--help"], HelpTopic::Skills),
+            (&["skills", "show", "tea", "--help"], HelpTopic::Skills),
             (&["forge"], HelpTopic::Forge),
             (&["forge", "--help"], HelpTopic::Forge),
             (&["forge", "list", "--help"], HelpTopic::Forge),

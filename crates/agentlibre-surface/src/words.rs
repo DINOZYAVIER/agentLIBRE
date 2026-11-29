@@ -187,6 +187,7 @@ pub fn command(name: &str, lang: Lang) -> &'static str {
         "/attach" => tr!(lang, m::CMD_ATTACH),
         "/remember" => tr!(lang, m::CMD_REMEMBER),
         "/memory" => tr!(lang, m::CMD_MEMORY),
+        "/skills" => tr!(lang, m::CMD_SKILLS),
         "/rename" => tr!(lang, m::CMD_RENAME),
         "/new" => tr!(lang, m::CMD_NEW),
         "/compact" => tr!(lang, m::CMD_COMPACT),

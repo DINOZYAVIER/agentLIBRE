@@ -11,6 +11,7 @@ pub mod paths;
 pub mod programs;
 pub mod reasoning;
 pub mod settings;
+pub mod skills;
 pub mod style;
 #[cfg(any(test, feature = "testutil"))]
 pub mod testutil;
