@@ -16,7 +16,7 @@ use super::reading::Reading;
 use super::text::{hard_wrap, truncate, truncate_start, width};
 use agentlibre_surface::words as texts;
 use agentlibre_common::i18n::{Lang, m};
-use agentlibre_proto::Phase;
+use agentlibre_proto::{InboxMessage, Phase};
 use agentlibre_common::style::Role;
 use crate::theme::Theme;
 use agentlibre_common::tr;
@@ -27,9 +27,32 @@ const MAX_INPUT_ROWS: usize = 6;
 const MAX_MENU_ROWS: usize = 6;
 /// How many rows of the dictation draft the dock shows (AGL-122).
 const DRAFT_ROWS: usize = 3;
+/// How many rows the inbox panel shows (AGL-145, D3).
+const PANEL_ROWS: usize = 3;
 
 /// How many printed lines are remembered for erasing.
 const REMEMBERED_LINES: usize = 400;
+
+/// A key of the inbox panel, its own kind so the dock needs no terminal
+/// (AGL-145, D4).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PanelKey {
+    Up,
+    Down,
+    Head,
+    Tail,
+    Expand,
+    Fold,
+}
+
+/// The inbox panel of the dock (AGL-145, D2, D3): whether it is drawn,
+/// which message the focus holds, and whether that one is read whole.
+#[derive(Clone, Debug, Default)]
+pub struct Panel {
+    open: bool,
+    focus: usize,
+    expanded: bool,
+}
 
 /// How a dictation ends: sent by itself, or left in the line to ask
 /// (AGL-123, D1).
@@ -85,6 +108,11 @@ struct State {
     editor: Editor,
     activity: Phase,
     queued: usize,
+    /// The inbox panel: whether it is open, which message the focus holds
+    /// and whether that one is read whole (AGL-145, D2, D3, D4).
+    panel: Panel,
+    /// The messages that wait in the run's inbox, the oldest first (D5).
+    inbox: Vec<InboxMessage>,
     live: Vec<String>,
     columns: usize,
     rows: usize,
@@ -127,6 +155,8 @@ impl Dock {
                 editor,
                 activity: Phase::Ready,
                 queued: 0,
+                panel: Panel::default(),
+                inbox: Vec::new(),
                 live: Vec::new(),
                 columns: size.0.max(8),
                 rows: size.1.max(4),
@@ -237,6 +267,64 @@ impl Dock {
     pub fn set_queued(&self, queued: usize) {
         let mut state = self.lock();
         state.queued = queued;
+        state.redraw("");
+    }
+
+    /// The messages that wait in the run's inbox, as the daemon told them
+    /// (AGL-145, D5); the focus keeps its place while the list changes.
+    pub fn set_inbox(&self, inbox: Vec<InboxMessage>) {
+        let mut state = self.lock();
+        let last = inbox.len().saturating_sub(1);
+        state.inbox = inbox;
+        state.panel.focus = state.panel.focus.min(last);
+        state.redraw("");
+    }
+
+    /// Whether the inbox panel is drawn (AGL-145, D2).
+    pub fn panel_open(&self) -> bool {
+        self.lock().panel.open
+    }
+
+    /// Opens and closes the panel; the focus of an opened one stands on the
+    /// newest message, as the mode's focus stands on its tail (D4).
+    pub fn toggle_panel(&self) -> bool {
+        let mut state = self.lock();
+        state.panel.open = !state.panel.open;
+        if state.panel.open {
+            state.panel.focus = state.inbox.len().saturating_sub(1);
+            state.panel.expanded = false;
+        }
+        state.redraw("");
+        state.panel.open
+    }
+
+    /// Takes a key of the panel (AGL-145, D4): the focus walks the list,
+    /// a message is read whole and folded back.
+    pub fn panel_key(&self, key: PanelKey) {
+        let mut state = self.lock();
+        let last = state.inbox.len().saturating_sub(1);
+        match key {
+            PanelKey::Up => state.panel.focus = state.panel.focus.saturating_sub(1),
+            PanelKey::Down => state.panel.focus = (state.panel.focus + 1).min(last),
+            PanelKey::Head => state.panel.focus = 0,
+            PanelKey::Tail => state.panel.focus = last,
+            PanelKey::Expand => state.panel.expanded = true,
+            PanelKey::Fold => state.panel.expanded = false,
+        }
+        state.redraw("");
+    }
+
+    /// The message the focus holds, and its id for `Unqueue` (AGL-145, D5).
+    pub fn panel_focus(&self) -> Option<u64> {
+        let state = self.lock();
+        state.inbox.get(state.panel.focus).map(|message| message.id)
+    }
+
+    /// Closes the panel (D4).
+    pub fn close_panel(&self) {
+        let mut state = self.lock();
+        state.panel.open = false;
+        state.panel.expanded = false;
         state.redraw("");
     }
 
@@ -446,6 +534,7 @@ impl State {
             let first = lines.len().saturating_sub(DRAFT_ROWS);
             rows.extend(lines[first..].iter().map(|line| self.theme.paint(Role::Muted, line)));
         }
+        rows.extend(self.inbox_rows());
         rows.push(self.separator());
         rows.push(background_row(theme, &[], columns));
 
@@ -491,6 +580,55 @@ impl State {
             cursor_row,
             cursor_column,
         }
+    }
+
+    /// The inbox panel's rows (AGL-145, D3): up to `PANEL_ROWS` lines of
+    /// the waiting messages, the newest at the bottom, what stands above
+    /// them named by `+N more`; the focused line shines, and an expanded
+    /// message gives its lines to the panel whole.
+    fn inbox_rows(&self) -> Vec<String> {
+        let theme = &self.theme;
+        let columns = self.columns;
+        if !self.panel.open {
+            return Vec::new();
+        }
+        if self.inbox.is_empty() {
+            let empty = tr!(self.lang, m::INBOX_EMPTY);
+            return vec![background_row(theme, &[(Role::Muted, empty)], columns)];
+        }
+        let avail = columns.saturating_sub(4).max(1);
+        let mut lines: Vec<(bool, String)> = Vec::new();
+        let mut focus_line = 0;
+        for (at, message) in self.inbox.iter().enumerate() {
+            let focused = at == self.panel.focus;
+            let pieces: Vec<String> = if focused && self.panel.expanded {
+                hard_wrap(&message.text, avail)
+            } else {
+                vec![truncate(&message.text, avail)]
+            };
+            for piece in pieces {
+                if focused {
+                    focus_line = lines.len();
+                }
+                lines.push((focused, piece));
+            }
+        }
+        // The window of lines the focus stands in; what is above it is
+        // counted, not shown (D3).
+        let first = (focus_line + 1)
+            .saturating_sub(PANEL_ROWS)
+            .min(lines.len().saturating_sub(PANEL_ROWS));
+        let mut rows = Vec::new();
+        if first > 0 {
+            let more = tr!(self.lang, m::INBOX_MORE, n = first);
+            rows.push(background_row(theme, &[(Role::Muted, &more)], columns));
+        }
+        for (focused, line) in lines[first..(first + PANEL_ROWS).min(lines.len())].iter() {
+            let role = if *focused { Role::InputSelected } else { Role::InputText };
+            let row = format!("  {line}");
+            rows.push(background_row(theme, &[(role, &row)], columns));
+        }
+        rows
     }
 
     /// The activity's row (AGL-104, D2): the words alone — `Ready · queued
@@ -1057,5 +1195,91 @@ mod tests {
         assert!(status.contains('…'));
         dock.live(&["partial".into()]);
         assert_eq!(dock.lock().layout().rows[0], "partial");
+    }
+
+    fn messages(words: &[&str]) -> Vec<InboxMessage> {
+        words
+            .iter()
+            .enumerate()
+            .map(|(at, word)| InboxMessage {
+                id: at as u64 + 1,
+                text: (*word).to_owned(),
+            })
+            .collect()
+    }
+
+    /// The panel's rows alone: what stands above the separator (AGL-145, D3).
+    fn panel_rows(dock: &Dock) -> Vec<String> {
+        let rows: Vec<String> = dock
+            .layout()
+            .rows
+            .iter()
+            .map(|row| row.trim_end().to_owned())
+            .take_while(|row| !row.trim_start().starts_with("Ready") && !row.trim().is_empty())
+            .collect();
+        rows
+    }
+
+    #[test]
+    fn a_closed_panel_shows_nothing() {
+        let (dock, _) = dock(40, 20);
+        dock.set_inbox(messages(&["one", "two"]));
+        assert!(panel_rows(&dock).is_empty());
+    }
+
+    #[test]
+    fn the_panel_shows_three_newest_and_counts_the_rest() {
+        // AGL-145, D3.
+        let (dock, _) = dock(40, 20);
+        dock.set_inbox(messages(&["one", "two", "three", "four"]));
+        dock.toggle_panel();
+        let rows = panel_rows(&dock);
+        assert_eq!(
+            rows,
+            ["  +1 more", "  two", "  three", "  four"],
+            "{rows:?}"
+        );
+    }
+
+    #[test]
+    fn the_panel_focus_walks_and_its_window_follows() {
+        // AGL-145, D4: the arrows move the focus, and what stands above the
+        // window is counted, not shown.
+        let (dock, _) = dock(40, 20);
+        dock.set_inbox(messages(&["one", "two", "three", "four"]));
+        dock.toggle_panel();
+        assert_eq!(dock.panel_focus(), Some(4), "the newest at first");
+        dock.panel_key(PanelKey::Head);
+        assert_eq!(dock.panel_focus(), Some(1));
+        assert_eq!(panel_rows(&dock), ["  one", "  two", "  three"]);
+        dock.panel_key(PanelKey::Down);
+        dock.panel_key(PanelKey::Down);
+        dock.panel_key(PanelKey::Down);
+        assert_eq!(panel_rows(&dock), ["  +1 more", "  two", "  three", "  four"]);
+    }
+
+    #[test]
+    fn an_expanded_message_gives_its_lines_to_the_panel() {
+        // AGL-145, D3: a long one is truncated until it is read whole.
+        let (dock, _) = dock(20, 20);
+        dock.set_inbox(messages(&["one two three four five six seven"]));
+        dock.toggle_panel();
+        assert_eq!(panel_rows(&dock), ["  one two three f…"]);
+        dock.panel_key(PanelKey::Expand);
+        assert_eq!(
+            panel_rows(&dock),
+            ["  one two three fo", "  ur five six seve", "  n"],
+            "{:?}",
+            panel_rows(&dock)
+        );
+        dock.panel_key(PanelKey::Fold);
+        assert_eq!(panel_rows(&dock), ["  one two three f…"]);
+    }
+
+    #[test]
+    fn a_panel_opened_on_nothing_says_so() {
+        let (dock, _) = dock(40, 20);
+        dock.toggle_panel();
+        assert_eq!(panel_rows(&dock), ["  the queue is empty"]);
     }
 }

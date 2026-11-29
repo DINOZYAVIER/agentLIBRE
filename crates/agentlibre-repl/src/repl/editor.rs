@@ -162,6 +162,8 @@ impl Editor {
             // the input.
             Key::ShiftUp
             | Key::ShiftDown
+            | Key::ShiftLeft
+            | Key::ShiftRight
             | Key::AltUp
             | Key::AltDown
             | Key::CtrlUp

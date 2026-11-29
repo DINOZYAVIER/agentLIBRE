@@ -1320,6 +1320,16 @@ Forge (сховище артефактів робочої області, agentL
         en: "queued {n}",
         uk: "у черзі {n}",
     };
+    /// The lines of the inbox panel that stand above its window (AGL-145, D3).
+    pub const INBOX_MORE: Msg = Msg {
+        en: "  +{n} more",
+        uk: "  +{n} ще",
+    };
+    /// The inbox panel opened on nothing (AGL-145, D2).
+    pub const INBOX_EMPTY: Msg = Msg {
+        en: "  the queue is empty",
+        uk: "  черга порожня",
+    };
 
     /// The description of a `/` command (D118).
     pub const CMD_QUIT: Msg = Msg {
@@ -1519,7 +1529,9 @@ Forge (сховище артефактів робочої області, agentL
              (Ctrl-R again stops, Escape cancels); \
              Ctrl-C stops the turn (or clears the line, or quits when it is empty); \
              Ctrl-D quits; Ctrl-O reads the session, Ctrl-F browses the functions \
-             (while a mode stands, the mouse selects only with Shift)",
+             (while a mode stands, the mouse selects only with Shift); \
+             Ctrl-Q shows the queue of the run (Shift-Up/Down walk it, \
+             Shift-Right reads one whole, Ctrl-X drops it, Escape closes)",
         uk: "Enter надсилає; повідомлення, надіслане під час ходу, увійде до нього на \
              наступному кроці, Ctrl-Enter зупиняє хід і надсилає відразу; \
              Shift-Enter або Alt-Enter додає рядок; Вгору/Вниз — історія; \
@@ -1527,7 +1539,9 @@ Forge (сховище артефактів робочої області, agentL
              (ще раз Ctrl-R зупиняє, Escape скасовує); \
              Ctrl-C зупиняє хід (або очищає рядок, або виходить, якщо він порожній); \
              Ctrl-D виходить; Ctrl-O читає сесію, Ctrl-F переглядає функції \
-             (доки режим стоїть, миша виділяє лише з Shift)",
+             (доки режим стоїть, миша виділяє лише з Shift); \
+             Ctrl-Q показує чергу ходу (Shift-Вгору/Вниз переходить нею, \
+             Shift-Право читає одне цілком, Ctrl-X прибирає його, Escape закриває)",
     };
 
     /// The separator row while the voice is recorded (AGL-016, D9; AGL-123):

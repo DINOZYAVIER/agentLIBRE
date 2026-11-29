@@ -25,7 +25,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread;
 
-use dock::{Dock, SendMode};
+use dock::{Dock, PanelKey, SendMode};
 use editor::{Editor, MenuItem, Outcome, save_history};
 use agentlibre_surface::dictation::DraftEngine;
 use voice::{Sender, VoiceInput};
@@ -381,6 +381,9 @@ struct Input {
     open_browser: Option<OpenBrowser>,
     /// What Ctrl-V reads (AGL-014, D21).
     clipboard: Box<dyn Fn() -> Clip + Send + Sync>,
+    /// The second connection of the session: what waits in the run's inbox,
+    /// listed, read and emptied while a turn runs (AGL-141, D6; AGL-145, D5).
+    extra: Arc<crate::remote::Extra>,
     /// Ctrl-R records the voice (AGL-016).
     voice: Arc<VoiceInput>,
     /// What the running slash command says, while one runs (AGL-047, D5).
@@ -788,8 +791,12 @@ impl Input {
                 return;
             }
             inner.queue.clear();
+            let session = inner.info.session.clone();
             drop(inner);
             self.dock.set_queued(0);
+            // AGL-141, D6: what stands in the plane's inbox goes with it,
+            // in one request; its `Report::Inbox(0)` tells the count.
+            self.extra.unqueue(&session, proto::UnqueueTarget::All);
         } else if self.dock.input_is_empty() {
             if stay {
                 drop(inner);
@@ -890,6 +897,61 @@ impl Input {
             }
             return;
         }
+        // AGL-145, D4: the inbox panel. `Ctrl-Q` opens and closes it, and
+        // while it stands the shifted arrows, `Alt+g`, `Ctrl-X` and `Escape`
+        // are its own; the plain arrows stay the input's (AGL-098, D1).
+        if matches!(key, Key::Ctrl('q') | Key::Alt('q')) {
+            if self.dock.toggle_panel() {
+                let session = self.control.lock().info.session.clone();
+                self.dock.set_inbox(self.extra.inbox(&session));
+            }
+            return;
+        }
+        if self.dock.panel_open() {
+            match key {
+                Key::ShiftUp => {
+                    self.dock.panel_key(PanelKey::Up);
+                    return;
+                }
+                Key::ShiftDown => {
+                    self.dock.panel_key(PanelKey::Down);
+                    return;
+                }
+                Key::ShiftRight => {
+                    self.dock.panel_key(PanelKey::Expand);
+                    return;
+                }
+                Key::ShiftLeft => {
+                    self.dock.panel_key(PanelKey::Fold);
+                    return;
+                }
+                Key::Alt('g') => {
+                    self.dock.panel_key(PanelKey::Head);
+                    return;
+                }
+                Key::Alt('G') => {
+                    self.dock.panel_key(PanelKey::Tail);
+                    return;
+                }
+                Key::Ctrl('x') | Key::Alt('x') => {
+                    // AGL-145, D5: the focused message goes out of the
+                    // inbox, and the answer is the list without it.
+                    if let Some(id) = self.dock.panel_focus() {
+                        let session = self.control.lock().info.session.clone();
+                        let inbox = self
+                            .extra
+                            .unqueue(&session, proto::UnqueueTarget::One { id });
+                        self.dock.set_inbox(inbox);
+                    }
+                    return;
+                }
+                Key::Escape => {
+                    self.dock.close_panel();
+                    return;
+                }
+                _ => {}
+            }
+        }
         if key == Key::CtrlEnter {
             // Ctrl-Enter: now. The turn that runs stops, and what the field
             // holds goes at once (AGL-141, D4). A terminal that does not
@@ -920,6 +982,26 @@ impl Input {
             }
         }
     }
+}
+
+/// A turn runs: the messages the human sends go to `send` at once, which
+/// puts them in the plane's inbox (AGL-141, D6). At the prompt the main
+/// thread takes the queue itself, and `running` keeps the two from taking
+/// the same message.
+fn spool(control: Arc<Control>, send: impl Fn(String, Vec<Pending>) + Send + 'static) {
+    thread::spawn(move || loop {
+        let queued = {
+            let mut inner = control.lock();
+            match (inner.running, inner.queue.pop_front()) {
+                (true, Some(queued)) => Some(queued),
+                _ => None,
+            }
+        };
+        match queued {
+            Some(Queued { text, pending }) => send(text, pending),
+            None => thread::sleep(std::time::Duration::from_millis(30)),
+        }
+    });
 }
 
 /// Reads the keyboard until `done` (D115).
@@ -1261,6 +1343,24 @@ pub fn run(setup: Setup) -> Result<End, Error> {
     interrupt::install_request_only();
     // Ctrl-C, its flag set, is sent to the daemon as `stop` (AGL-076, D5).
     crate::remote::forward_stop(&remote);
+    // AGL-141, D6: a message the human sends while a turn runs enters the
+    // plane's inbox at once, on a connection of its own.
+    let extra = Arc::new(crate::remote::Extra::new(&paths, lang));
+    spool(
+        control.clone(),
+        {
+            let extra = Arc::clone(&extra);
+            let remote = Arc::clone(&remote);
+            move |text, pending: Vec<Pending>| {
+                let session = remote.session();
+                extra.say(
+                    &session,
+                    text,
+                    pending.iter().map(agentlibre_surface::attach::attached).collect(),
+                );
+            }
+        },
+    );
     // A SIGINT from outside comes to this thread only (D131); the stop
     // wakes the thread of the turn itself (AGL-075).
     term::block_sigint();
@@ -1337,6 +1437,7 @@ pub fn run(setup: Setup) -> Result<End, Error> {
             unsafe { libc::_exit(i32::from(interrupt::EXIT_CODE)) }
         }),
         clipboard: Box::new(clipboard::clipboard),
+        extra: Arc::clone(&extra),
         voice: voice.clone(),
         open_inspect: Box::new(open_inspect),
         open_browser: Some(Box::new(
@@ -1993,6 +2094,7 @@ mod tests {
                 settings: agentlibre_common::settings::ServerFile::default(),
                 current: "minimal".into(),
             })),
+            extra: Arc::new(crate::remote::Extra::offline()),
             theme: Theme::plain(),
             lang: Lang::En,
             history_file: dir.join("history.jsonl"),
@@ -2829,6 +2931,47 @@ mod tests {
         assert_eq!(f.stops.load(Ordering::SeqCst), 0);
         assert_eq!(f.exits.load(Ordering::SeqCst), 0);
         assert!(!f.inner().requests.quit());
+    }
+
+    #[test]
+    fn ctrl_q_opens_the_panel_and_escape_closes_it() {
+        // AGL-145, D2, D4.
+        let f = fixture();
+        f.input.key(Key::Ctrl('q'));
+        assert!(f.input.dock.panel_open());
+        assert!(f.output().contains("the queue is empty"), "{}", f.output());
+        // A letter of the panel's keys is not a key of the panel: typing
+        // goes on, and the plain arrows stay the input's.
+        f.input.key(Key::ShiftUp);
+        f.type_text("a");
+        assert_eq!(f.input.dock.input_text(), "a");
+        f.input.key(Key::Escape);
+        assert!(!f.input.dock.panel_open());
+    }
+
+    #[test]
+    fn a_message_of_a_running_turn_goes_to_the_inbox_at_once() {
+        // AGL-141, D6: at the prompt the main thread takes the queue; while
+        // a turn runs the spool hands the message to the sender.
+        let control = Arc::new(Control::new(Info::default(), None));
+        let got = Arc::new(Mutex::new(Vec::new()));
+        spool(
+            control.clone(),
+            {
+                let got = Arc::clone(&got);
+                move |text, _pending: Vec<Pending>| got.lock().unwrap().push(text)
+            },
+        );
+        control.lock().queue.push_back("at the prompt".into());
+        thread::sleep(std::time::Duration::from_millis(80));
+        assert!(got.lock().unwrap().is_empty(), "the prompt is the thread's");
+        control.lock().running = true;
+        control.lock().queue.push_back("mid-turn".into());
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        while got.lock().unwrap().is_empty() && std::time::Instant::now() < deadline {
+            thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert_eq!(*got.lock().unwrap(), ["mid-turn"]);
     }
 
     #[test]

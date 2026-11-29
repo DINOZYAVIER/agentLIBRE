@@ -28,6 +28,10 @@ pub enum Key {
     /// mode walks its blocks with these (AGL-098, D2).
     ShiftUp,
     ShiftDown,
+    /// Shift with the side arrows: a panel of the dock folds a row open and
+    /// back (AGL-145, D4).
+    ShiftLeft,
+    ShiftRight,
     /// Alt with an arrow: the blocks of one kind (AGL-098, D2).
     AltUp,
     AltDown,
@@ -293,8 +297,20 @@ fn csi_key(params: &str, final_byte: u8) -> Option<Key> {
         } else {
             Key::Down
         }),
-        b'C' => Some(if word { Key::WordRight } else { Key::Right }),
-        b'D' => Some(if word { Key::WordLeft } else { Key::Left }),
+        b'C' => Some(if word {
+            Key::WordRight
+        } else if mask & SHIFT != 0 {
+            Key::ShiftRight
+        } else {
+            Key::Right
+        }),
+        b'D' => Some(if word {
+            Key::WordLeft
+        } else if mask & SHIFT != 0 {
+            Key::ShiftLeft
+        } else {
+            Key::Left
+        }),
         b'H' => Some(Key::Home),
         b'F' => Some(Key::End),
         b'Z' => Some(Key::BackTab),

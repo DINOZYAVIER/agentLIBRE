@@ -78,6 +78,63 @@ pub fn asked(ask: Ask, text: &str, lang: Lang) -> Option<String> {
     }
 }
 
+/// The REPL's second connection to the daemon (AGL-141, D6; AGL-145, D5, D6):
+/// a message sent while a turn runs goes to the plane's inbox at once, and
+/// the inbox is listed, deleted and cleared over this connection, so the
+/// session's own read of its replies stays whole.
+pub struct Extra {
+    client: Option<agentlibre_client::Client>,
+}
+
+impl Extra {
+    /// A connection beside the session's own, to the daemon it works in;
+    /// none when the daemon cannot be reached, which leaves the REPL with
+    /// the queue of its own thread.
+    pub fn new(paths: &Paths, lang: Lang) -> Extra {
+        Extra {
+            client: agentlibre_surface::daemon::connect(paths, false, lang, false).ok(),
+        }
+    }
+
+    /// No connection: every ask of the inbox answers nothing (the tests').
+    #[cfg(test)]
+    pub fn offline() -> Extra {
+        Extra { client: None }
+    }
+
+    /// A message to the inbox, no reply read: the daemon tells its `Ok` and
+    /// the turn's reports to the subscribers, and this connection is not one
+    /// (AGL-141, D6).
+    pub fn say(&self, session: &str, message: String, attached: Vec<proto::Attached>) {
+        if let Some(client) = &self.client {
+            let _ = client.send(&Request::Say {
+                session: session.to_owned(),
+                message,
+                attached,
+                reasoning: None,
+            });
+        }
+    }
+
+    /// What waits in the inbox now, with the ids `Unqueue` names (D5).
+    pub fn inbox(&self, session: &str) -> Vec<proto::InboxMessage> {
+        self.ask(Request::Queue { session: session.to_owned() })
+    }
+
+    /// Takes messages out of the inbox; what waits after it (D5, D6).
+    pub fn unqueue(&self, session: &str, target: proto::UnqueueTarget) -> Vec<proto::InboxMessage> {
+        self.ask(Request::Unqueue { session: session.to_owned(), target })
+    }
+
+    fn ask(&self, request: Request) -> Vec<proto::InboxMessage> {
+        let Some(client) = &self.client else { return Vec::new() };
+        match client.ask(&request, &mut |_| {}) {
+            Ok(Reply::Inbox { entries, .. }) => entries,
+            _ => Vec::new(),
+        }
+    }
+}
+
 /// The terminal's Ctrl-C, its stop's flag, is sent as `stop` (D5).
 pub fn forward_stop(remote: &Arc<Remote>) {
     let remote = Arc::clone(remote);
