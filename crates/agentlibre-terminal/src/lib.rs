@@ -85,16 +85,54 @@ fn shell_quote(arg: &std::ffi::OsStr) -> String {
 /// session when it stands, else start it; the program and its arguments
 /// reach tmux quoted, as tmux joins them into one shell command.
 fn tmux_command(program: &std::ffi::OsStr, raw: &[OsString]) -> Vec<String> {
-    let mut command = vec![
-        "new-session".into(),
-        "-A".into(),
-        "-s".into(),
-        TMUX_SESSION.into(),
-        "--".into(),
-        shell_quote(program),
-    ];
+    tmux_run(
+        &["new-session", "-A", "-s", TMUX_SESSION],
+        program,
+        raw,
+    )
+}
+
+/// The tmux arguments of D4 (AGL-149): a window of the standing session,
+/// for a launch `-A` would take apart (see [`tmux_stands`]).
+fn tmux_window_command(program: &std::ffi::OsStr, raw: &[OsString]) -> Vec<String> {
+    tmux_run(&["new-window", "-t", TMUX_SESSION], program, raw)
+}
+
+/// The tmux arguments that join the standing session (AGL-149, D4).
+fn tmux_attach() -> Vec<String> {
+    vec!["attach".into(), "-t".into(), TMUX_SESSION.into()]
+}
+
+/// The tmux arguments of a command: `prefix`, then `--` and the program
+/// with its arguments, each word quoted so tmux's shell join keeps it whole.
+fn tmux_run(prefix: &[&str], program: &std::ffi::OsStr, raw: &[OsString]) -> Vec<String> {
+    let mut command: Vec<String> = prefix.iter().map(|arg| (*arg).to_owned()).collect();
+    command.push("--".into());
+    command.push(shell_quote(program));
     command.extend(raw.iter().map(|arg| shell_quote(arg)));
     command
+}
+
+/// Whether the session of the machine stands (AGL-149, D4): `tmux
+/// has-session` answers, saying nothing of its own to the terminal.
+fn tmux_stands() -> bool {
+    std::process::Command::new("tmux")
+        .args(["has-session", "-t", TMUX_SESSION])
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .is_ok_and(|status| status.success())
+}
+
+/// Whether this launch says what it wants of a session (AGL-149, D4): a
+/// session to resume, a Function, a plane, a reasoning level. Such a
+/// launch runs in a window of its own rather than joining the REPL that
+/// already stands, where these words would be set aside unasked.
+fn names_its_own(args: &cli::args::Args) -> bool {
+    args.resume.is_some()
+        || args.function.is_some()
+        || args.plane.is_some()
+        || args.reasoning.is_some()
 }
 
 pub fn cli() -> ExitCode {
@@ -268,6 +306,34 @@ fn run(
     // `--no-tmux`, `AGL_NO_TMUX=1` and a tmux of one's own are exempted.
     if into_tmux_wanted(&args, &env, tty::is_interactive()) {
         let program = agentlibre_client::resume_program().unwrap_or_else(|| "agl".into());
+        // AGL-149, D4: `-A` takes the standing session and drops the
+        // command given with it, so a launch that names what it wants
+        // opens a window of that session instead; a bare launch joins it
+        // and is told so, not left to wonder.
+        if tmux_stands() {
+            if names_its_own(&args) {
+                let window = std::process::Command::new("tmux")
+                    .args(tmux_window_command(&program, &raw))
+                    .stdout(std::process::Stdio::null())
+                    .stderr(std::process::Stdio::null())
+                    .status();
+                // The window only when it truly opened: a session that fell
+                // between these two words is one to start again below.
+                if window.is_ok_and(|status| status.success()) {
+                    let mut attach = std::process::Command::new("tmux");
+                    attach.args(tmux_attach());
+                    return Err(Error::TmuxSpawn {
+                        source: std::os::unix::process::CommandExt::exec(&mut attach),
+                    });
+                }
+            } else {
+                let _ = writeln!(
+                    io::stderr(),
+                    "{}",
+                    tr!(*lang, m::TMUX_ATTACH, session = TMUX_SESSION)
+                );
+            }
+        }
         let mut tmux = std::process::Command::new("tmux");
         tmux.args(tmux_command(&program, &raw));
         // The exec only returns when it failed; the pane lives on tmux's
@@ -449,5 +515,63 @@ mod tests {
                 "'last'",
             ]
         );
+    }
+
+    #[test]
+    fn a_launch_that_names_a_session_gets_its_own_window() {
+        // AGL-149, D4: what `-A` would drop goes into a window of the
+        // standing session instead, quoted as the attach keeps it.
+        let raw: Vec<OsString> = ["--plane", "it's"]
+            .iter()
+            .map(OsString::from)
+            .collect();
+        assert_eq!(
+            tmux_window_command("agl".as_ref(), &raw),
+            [
+                "new-window",
+                "-t",
+                "agl",
+                "--",
+                "'agl'",
+                "'--plane'",
+                "'it'\\''s'",
+            ]
+        );
+        assert_eq!(tmux_attach(), ["attach", "-t", "agl"]);
+        // The words that say what the launch wants of a session, and the
+        // ones that do not: `--yes` and `--no-tmux` ask nothing of a REPL.
+        for named in [
+            cli::args::Args {
+                resume: Some("last".into()),
+                ..Default::default()
+            },
+            cli::args::Args {
+                function: Some("coder".into()),
+                ..Default::default()
+            },
+            cli::args::Args {
+                plane: Some("work".into()),
+                ..Default::default()
+            },
+            cli::args::Args {
+                reasoning: Some(agentlibre_common::reasoning::ReasoningLevel::Low),
+                ..Default::default()
+            },
+        ] {
+            assert!(names_its_own(&named));
+        }
+        for plain in [
+            cli::args::Args::default(),
+            cli::args::Args {
+                yes: true,
+                ..Default::default()
+            },
+            cli::args::Args {
+                no_tmux: true,
+                ..Default::default()
+            },
+        ] {
+            assert!(!names_its_own(&plain));
+        }
     }
 }

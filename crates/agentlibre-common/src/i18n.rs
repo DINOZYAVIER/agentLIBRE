@@ -209,7 +209,8 @@ Options:
   --yes               start or switch the server of the project without
                       asking when another server runs
   --no-tmux           keep an interactive run out of tmux; without it agl
-                      starts itself inside the tmux session `agl` (AGL-149)
+                      starts itself inside the tmux session `agl`, a launch
+                      that names a session in a window of its own (AGL-149)
   --version           print the version and the commit of this agl
   -h, --help          print this help",
         uk: "\
@@ -228,7 +229,8 @@ Options:
   --yes               запустити чи перемкнути сервер проєкту без питання,
                       коли працює інший сервер
   --no-tmux           не загортати інтерактивний запуск у tmux; інакше agl
-                      сам себе запускає в tmux-сесії `agl` (AGL-149)
+                      сам себе запускає в tmux-сесії `agl`, запуск із назвою
+                      сесії — у власному вікні цієї сесії (AGL-149)
   --version           показати версію і коміт цього agl
   -h, --help          показати цю довідку",
     };
@@ -829,6 +831,14 @@ Forge (сховище артефактів робочої області, agentL
     pub const NO_SESSIONS: Msg = Msg {
         en: "no sessions of this project",
         uk: "у цього проєкту немає сесій",
+    };
+
+    /// A bare interactive launch that joins the tmux session standing
+    /// already (AGL-149, D4): it attaches there, its own REPL is someone
+    /// else's, and says so rather than keeping silent.
+    pub const TMUX_ATTACH: Msg = Msg {
+        en: "attaching to the standing tmux session `{session}`; --no-tmux runs this one outside tmux",
+        uk: "підключаюся до наявної tmux-сесії `{session}`; --no-tmux запустить цей запуск поза tmux",
     };
 
     /// A resumed session whose plane's store is gone (AGL-077, D14).
