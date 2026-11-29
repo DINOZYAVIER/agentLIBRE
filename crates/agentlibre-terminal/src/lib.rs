@@ -55,6 +55,48 @@ fn auto_init(project: &forge::Workspace, lang: Lang) -> Result<(), Error> {
 /// How many sessions `agl --resume` lists (AGL-058, D20).
 const SESSIONS_LISTED: usize = 20;
 
+/// The tmux session an interactive run lives in (AGL-149, D2): one per
+/// machine, named for the tool, the point `respawn-pane` aims at.
+const TMUX_SESSION: &str = "agl";
+
+/// Whether this launch goes into tmux (AGL-149, D1): the interactive
+/// REPL only (no `-p`, no session list), a real tty, no tmux of one's
+/// own, and neither opt-out set.
+fn into_tmux_wanted(
+    args: &cli::args::Args,
+    env: &impl Fn(&str) -> Option<OsString>,
+    interactive: bool,
+) -> bool {
+    interactive
+        && args.prompt.is_none()
+        && !args.list_sessions
+        && !args.no_tmux
+        && env("TMUX").is_none()
+        && env("AGL_NO_TMUX").is_none()
+}
+
+/// An argument quoted for the shell tmux runs the command through: single
+/// quotes, an embedded one closing them, quoted, reopened.
+fn shell_quote(arg: &std::ffi::OsStr) -> String {
+    format!("'{}'", arg.to_string_lossy().replace('\'', "'\\''"))
+}
+
+/// The tmux arguments of a wrapped launch (AGL-149, D1): attach to the
+/// session when it stands, else start it; the program and its arguments
+/// reach tmux quoted, as tmux joins them into one shell command.
+fn tmux_command(program: &std::ffi::OsStr, raw: &[OsString]) -> Vec<String> {
+    let mut command = vec![
+        "new-session".into(),
+        "-A".into(),
+        "-s".into(),
+        TMUX_SESSION.into(),
+        "--".into(),
+        shell_quote(program),
+    ];
+    command.extend(raw.iter().map(|arg| shell_quote(arg)));
+    command
+}
+
 pub fn cli() -> ExitCode {
     let env = |name: &str| std::env::var_os(name);
     let mut lang = Lang::from_locale(env);
@@ -84,7 +126,8 @@ fn run(
         *lang = language;
     }
     // A command on a plane's store (AGL-077, D11).
-    let (command, plane) = match cli::args::parse(args)? {
+    let raw: Vec<OsString> = args.into_iter().collect();
+    let (command, plane) = match cli::args::parse(raw.iter().cloned())? {
         Command::InPlane { plane, command } => (*command, Some(plane)),
         command => (command, None),
     };
@@ -220,6 +263,19 @@ fn run(
         }
         Command::InPlane { .. } => unreachable!("taken apart above"),
     };
+    // AGL-149, D1: an interactive launch from outside tmux goes inside it,
+    // into the one session of the machine (D2), with its own arguments;
+    // `--no-tmux`, `AGL_NO_TMUX=1` and a tmux of one's own are exempted.
+    if into_tmux_wanted(&args, &env, tty::is_interactive()) {
+        let program = agentlibre_client::resume_program().unwrap_or_else(|| "agl".into());
+        let mut tmux = std::process::Command::new("tmux");
+        tmux.args(tmux_command(&program, &raw));
+        // The exec only returns when it failed; the pane lives on tmux's
+        // server, so a dying terminal takes nothing with it (D3).
+        return Err(Error::TmuxSpawn {
+            source: std::os::unix::process::CommandExt::exec(&mut tmux),
+        });
+    }
     let (paths, user) = loaded?;
     let cwd = std::env::current_dir().map_err(Error::CurrentDir)?;
     // The project settings come from the store of the project (AGL-010).
@@ -327,5 +383,71 @@ mod tests {
             .map(|entry| entry.file_name().to_string_lossy().into_owned())
             .collect();
         assert_eq!(entries, vec![forge::MARKER_FILE.to_string()]);
+    }
+
+    #[test]
+    fn tmux_wraps_only_an_interactive_run() {
+        // AGL-149, D1: only the REPL launch, with no tmux and no opt-out.
+        let no_env = |_: &str| None::<OsString>;
+        let repl = cli::args::Args::default();
+        assert!(into_tmux_wanted(&repl, &no_env, true));
+        // A tty that is not one, a `-p`, a bare `--resume`, `--no-tmux`,
+        // tmux of one's own, or the env opt-out all leave the run alone.
+        assert!(!into_tmux_wanted(&repl, &no_env, false));
+        assert!(!into_tmux_wanted(
+            &cli::args::Args {
+                prompt: Some("hi".into()),
+                ..Default::default()
+            },
+            &no_env,
+            true
+        ));
+        assert!(!into_tmux_wanted(
+            &cli::args::Args {
+                list_sessions: true,
+                ..Default::default()
+            },
+            &no_env,
+            true
+        ));
+        assert!(!into_tmux_wanted(
+            &cli::args::Args {
+                no_tmux: true,
+                ..Default::default()
+            },
+            &no_env,
+            true
+        ));
+        assert!(!into_tmux_wanted(&repl, &|k| (k == "TMUX").then(|| "x".into()), true));
+        assert!(!into_tmux_wanted(
+            &repl,
+            &|k| (k == "AGL_NO_TMUX").then(|| "1".into()),
+            true
+        ));
+    }
+
+    #[test]
+    fn the_tmux_command_attaches_and_quotes() {
+        // AGL-149, D1, D2: one session `agl`, `-A` to attach, every word
+        // quoted so tmux's shell join keeps it whole.
+        let raw: Vec<OsString> = ["--plane", "it's", "--resume", "last"]
+            .iter()
+            .map(OsString::from)
+            .collect();
+        assert_eq!(
+            tmux_command("agl".as_ref(), &raw),
+            [
+                "new-session",
+                "-A",
+                "-s",
+                "agl",
+                "--",
+                "'agl'",
+                "'--plane'",
+                "'it'\\''s'",
+                "'--resume'",
+                "'last'",
+            ]
+        );
     }
 }

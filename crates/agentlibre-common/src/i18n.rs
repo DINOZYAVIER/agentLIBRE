@@ -186,10 +186,10 @@ pub mod m {
     pub const HELP_RUN_USAGE: Msg = Msg {
         en: "\
 agl [-p <message> [--attach <path>]...] [--resume [<id>|last]] [--function <name>]
-    [--plane <name>] [--think <level>] [--yes]",
+    [--plane <name>] [--think <level>] [--yes] [--no-tmux]",
         uk: "\
 agl [-p <повідомлення> [--attach <шлях>]...] [--resume [<id>|last]] [--function <назва>]
-[--plane <назва>] [--think <level>] [--yes]",
+[--plane <назва>] [--think <level>] [--yes] [--no-tmux]",
     };
 
     /// The options of a run of `agl`, in the help of the program.
@@ -208,6 +208,8 @@ Options:
   --attach <path>     with -p: attach an image, a video or an audio; repeatable
   --yes               start or switch the server of the project without
                       asking when another server runs
+  --no-tmux           keep an interactive run out of tmux; without it agl
+                      starts itself inside the tmux session `agl` (AGL-149)
   --version           print the version and the commit of this agl
   -h, --help          print this help",
         uk: "\
@@ -225,6 +227,8 @@ Options:
                       повторювати
   --yes               запустити чи перемкнути сервер проєкту без питання,
                       коли працює інший сервер
+  --no-tmux           не загортати інтерактивний запуск у tmux; інакше agl
+                      сам себе запускає в tmux-сесії `agl` (AGL-149)
   --version           показати версію і коміт цього agl
   -h, --help          показати цю довідку",
     };

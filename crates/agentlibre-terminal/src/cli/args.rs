@@ -270,6 +270,8 @@ pub struct Args {
     /// `--yes`: start the server of the project even when another
     /// project's server runs, without asking (AGL-015, D13, D16).
     pub yes: bool,
+    /// `--no-tmux`: an interactive run stays outside tmux (AGL-149, D1).
+    pub no_tmux: bool,
     /// `--attach <path>`, repeatable: files that go with the `-p` message
     /// (AGL-014, D21).
     pub attach: Vec<String>,
@@ -562,7 +564,7 @@ fn server_args(mut args: impl Iterator<Item = OsString>) -> Result<Command, Erro
 }
 
 /// The options of a run: `-p`, `--resume`, `--function`, `--think`,
-/// `--attach`, `--yes`.
+/// `--attach`, `--yes`, `--no-tmux`.
 fn run_args(args: impl Iterator<Item = OsString>) -> Result<Command, Error> {
     let mut parsed = Args::default();
     // `--think` is parsed to its level after the loop (AGL-013).
@@ -586,6 +588,13 @@ fn run_args(args: impl Iterator<Item = OsString>) -> Result<Command, Error> {
                     return Err(Error::RepeatedOption(arg));
                 }
                 parsed.yes = true;
+                continue;
+            }
+            "--no-tmux" => {
+                if parsed.no_tmux {
+                    return Err(Error::RepeatedOption(arg));
+                }
+                parsed.no_tmux = true;
                 continue;
             }
             "--attach" => {
@@ -715,9 +724,25 @@ mod tests {
                 plane: Some("work".into()),
                 reasoning: None,
                 yes: false,
+                no_tmux: false,
                 attach: Vec::new(),
             })
         );
+    }
+
+    #[test]
+    fn no_tmux_is_a_flag_and_only_once() {
+        assert_eq!(
+            parse_strs(&["--no-tmux"]).unwrap(),
+            Command::Run(Args {
+                no_tmux: true,
+                ..Args::default()
+            })
+        );
+        assert!(matches!(
+            parse_strs(&["--no-tmux", "--no-tmux"]),
+            Err(Error::RepeatedOption(o)) if o == "--no-tmux"
+        ));
     }
 
     #[test]

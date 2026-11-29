@@ -44,6 +44,9 @@ pub enum Error {
     SearchLogin { detail: String },
     /// `agl notify` cannot start the `agl-notify` beside it (AGL-121, D23).
     NotifySpawn { source: io::Error },
+    /// The tmux that is to carry an interactive run does not start
+    /// (AGL-149, D1).
+    TmuxSpawn { source: io::Error },
     /// An argument is not valid UTF-8.
     InvalidUnicode,
     /// An argument is not a known option.
@@ -214,6 +217,7 @@ impl Error {
             ),
             Error::SearchLogin { detail } => tr!(lang, SEARCH_LOGIN, detail = detail),
             Error::NotifySpawn { source } => tr!(lang, NOTIFY_SPAWN, source = source),
+            Error::TmuxSpawn { source } => tr!(lang, TMUX_SPAWN, source = source),
             Error::InvalidUnicode => tr!(lang, INVALID_UNICODE).to_string(),
             Error::UnknownOption(arg) => tr!(lang, UNKNOWN_OPTION, arg = arg),
             Error::MissingValue(arg) => tr!(lang, MISSING_VALUE, arg = arg),
@@ -311,6 +315,12 @@ const MISSING_VALUE: Msg = Msg {
 const NOTIFY_SPAWN: Msg = Msg {
     en: "cannot start the notifier beside this executable: {source}",
     uk: "не можна запустити нотифікатор поруч із цим файлом: {source}",
+};
+
+/// `Error::TmuxSpawn`.
+const TMUX_SPAWN: Msg = Msg {
+    en: "cannot start tmux around this run: {source}",
+    uk: "не можна запустити tmux для цього запуску: {source}",
 };
 
 /// `Error::RepeatedOption`.
