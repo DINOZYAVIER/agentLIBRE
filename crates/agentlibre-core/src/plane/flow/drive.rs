@@ -727,6 +727,11 @@ fn walk(
                 | Action::Review { .. }
                 | Action::Wake { .. }
                 | Action::Notify { .. } => None,
+                // `action.engine = "restart"` (AGL-147, D2): the engines go
+                // by the name the daemon gave them, and their word moves
+                // the state as a command's does. No session ends with them:
+                // the engine lives its own life until asked (AGL-120, D2).
+                Action::Engine => Some(Event::Exit(stop_engines())),
             };
             let Some(event) = event else { continue };
             // The limit of the whole run ends it where it stands (D33).
@@ -753,6 +758,18 @@ fn walk(
         ),
     }
     .into())
+}
+
+/// Stops every active engine unit (AGL-147, D2): the names are the
+/// daemon's own — `agl-engine-*` — and the word is theirs: `ok` when all
+/// stopped. A machine with no engine running answers `ok` too: the ask
+/// was for the new weights, and there are none to keep.
+fn stop_engines() -> Outcome {
+    use crate::engine::{active_units, systemctl};
+    match active_units() {
+        Ok(units) if units.iter().all(|unit| systemctl(&["stop", unit]).is_ok()) => Outcome::Ok,
+        _ => Outcome::Fail,
+    }
 }
 
 /// Fires every flow whose `timer` has run out (D9, D16): a state's timer

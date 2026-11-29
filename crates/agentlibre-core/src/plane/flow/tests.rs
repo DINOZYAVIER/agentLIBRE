@@ -1047,6 +1047,33 @@ const CARD_TRUE: &str = r#"{ agl, ... }: {
 }
 "#;
 
+/// `action.engine = "restart"` (AGL-147, D2): the flow's one ask for the
+/// engines' stop; no other word is one.
+const ENGINE: &str = r#"{ agl, ... }: {
+  flow.engine = {
+    initial = "stop";
+    state.stop = {
+      action.engine = "restart";
+      next.exit.any = "done";
+    };
+    state.done = { };
+  };
+}
+"#;
+
+#[test]
+fn the_engine_action_takes_only_restart() {
+    let dir = TempDir::new();
+    let flows = read(&dir, ENGINE).expect("`action.engine = \"restart\"` reads");
+    let flow = flows.find("engine").unwrap();
+    let at = flow.states().iter().position(|s| s.name == "stop").unwrap();
+    assert!(matches!(flow.actions(at), [Action::Engine]));
+    // Another word is named, not swallowed.
+    let (key, problem) = problem_of(&ENGINE.replace("\"restart\"", "\"stop\""));
+    assert_eq!(key, "flow.engine.state.stop.action.engine");
+    assert_eq!(problem, FunctionProblem::BadEngineWord("stop".into()));
+}
+
 #[test]
 fn a_notify_of_true_cards_in_the_notifiers_own_words() {
     let dir = TempDir::new();

@@ -50,6 +50,11 @@ pub enum Action {
     /// filled in; `true` leaves the words to the notifier's language.
     /// It moves nothing: a card is a moment, not an event.
     Notify { text: Option<String> },
+    /// `action.engine = "restart"` (AGL-147, D2): stops the engine units
+    /// by the name the daemon gave them, so the next turn starts them on
+    /// the new weights. Nothing else ever touches an engine; its exit
+    /// moves the state as a command's does.
+    Engine,
 }
 
 /// A state of a flow as declared (AGL-118, D9; AGL-121, D42): what the flow
@@ -306,7 +311,7 @@ fn read_actions(at: &mut Section) -> Result<Vec<Action>, Error> {
     let Some(mut actions) = at.section("action")? else {
         return Ok(Vec::new());
     };
-    actions.check_keys(&["command", "review", "artifact", "wake", "launch", "notify"])?;
+    actions.check_keys(&["command", "review", "artifact", "wake", "launch", "notify", "engine"])?;
     let mut read = Vec::new();
     let wait = |one: &mut Section| -> Result<(String, Duration), Error> {
         one.check_keys(&["cmd", "timeout"])?;
@@ -364,6 +369,14 @@ fn read_actions(at: &mut Section) -> Result<Vec<Action>, Error> {
         }
     } else if let Some(text) = actions.string("notify")? {
         read.push(Action::Notify { text: Some(text) });
+    }
+    // `action.engine = "restart"` (AGL-147, D2): the flow's one way to
+    // ask for an engine's stop, by the name the daemon gave it.
+    if let Some(word) = actions.string("engine")? {
+        if word != "restart" {
+            return Err(bad(&actions, "engine", FunctionProblem::BadEngineWord(word)));
+        }
+        read.push(Action::Engine);
     }
     Ok(read)
 }
@@ -499,7 +512,9 @@ fn check_events(
     let key = format!("state.{}.next", d.name);
     for action in &d.actions {
         match action {
-            Action::Command { .. } => {
+            // The engine's stop answers as a command does: its exit moves
+            // the state (AGL-147, D2).
+            Action::Command { .. } | Action::Engine => {
                 for outcome in Outcome::ALL {
                     if !covers("exit", outcome.name()) {
                         return Err(bad(

@@ -126,6 +126,8 @@ pub enum FunctionProblem {
     BadSourceSha256,
     /// A `source` size is not a positive number of bytes (AGL-050, D8).
     BadSourceSize,
+    /// `action.engine` takes no word but `restart` (AGL-147, D2).
+    BadEngineWord(String),
 }
 
 /// The text of a Function's `problem` in `lang`.
@@ -170,6 +172,7 @@ fn problem_message(problem: &FunctionProblem, lang: Lang) -> String {
         P::BadSourceUrl => tr!(lang, FUNC_BAD_SOURCE_URL).to_string(),
         P::BadSourceSha256 => tr!(lang, FUNC_BAD_SOURCE_SHA256).to_string(),
         P::BadSourceSize => tr!(lang, FUNC_BAD_SOURCE_SIZE).to_string(),
+        P::BadEngineWord(word) => tr!(lang, FUNC_BAD_ENGINE_WORD, word = word).to_string(),
     }
 }
 
@@ -310,6 +313,12 @@ const FUNC_BAD_SOURCE_SHA256: Msg = Msg {
 const FUNC_BAD_SOURCE_SIZE: Msg = Msg {
     en: "a size is a positive number of bytes",
     uk: "розмір — це додатне число байтів",
+};
+
+/// `FunctionProblem::BadEngineWord`.
+const FUNC_BAD_ENGINE_WORD: Msg = Msg {
+    en: "`action.engine` takes only `restart`, not `{word}`",
+    uk: "`action.engine` приймає лише `restart`, не `{word}`",
 };
 
 /// `Error::UnknownServerKind`.
