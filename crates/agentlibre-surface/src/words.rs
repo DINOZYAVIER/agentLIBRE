@@ -190,6 +190,7 @@ pub fn command(name: &str, lang: Lang) -> &'static str {
         "/rename" => tr!(lang, m::CMD_RENAME),
         "/new" => tr!(lang, m::CMD_NEW),
         "/compact" => tr!(lang, m::CMD_COMPACT),
+        "/restart" => tr!(lang, m::CMD_RESTART),
         "/function" => tr!(lang, m::CMD_FUNCTION),
         "/plane" => tr!(lang, m::CMD_PLANE),
         _ => "",

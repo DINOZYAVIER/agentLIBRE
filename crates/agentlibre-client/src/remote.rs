@@ -122,6 +122,13 @@ impl Remote {
         });
     }
 
+    /// Asks the daemon for its own restart (AGL-147, D3). The `Ok` comes
+    /// back before its death; the socket that then closes is what the
+    /// surface waits out, not this call's error.
+    pub fn daemon_restart(&self) -> Result<(), Error> {
+        self.client.ask(&Request::DaemonRestart, &mut |_| {}).map(|_| ())
+    }
+
     /// The client no longer holds the session.
     pub fn close(&self) {
         let _ = self.client.ask(

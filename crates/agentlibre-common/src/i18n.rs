@@ -1031,6 +1031,20 @@ Forge (сховище артефактів робочої області, agentL
         uk: "демон перезапускається: клієти дочкаються, рушій збереже ваги",
     };
 
+    /// What a REPL says while it waits for its daemon to come back
+    /// (AGL-147, D1).
+    pub const DAEMON_WAIT_RETURN: Msg = Msg {
+        en: "the daemon went; waiting for its return",
+        uk: "демон упав; чекаю, поки повернеться",
+    };
+
+    /// What a REPL says when it cannot take itself back and the human
+    /// must start agl again (AGL-147, D1).
+    pub const DAEMON_RESTART_MANUAL: Msg = Msg {
+        en: "agl cannot restart itself here: start it again",
+        uk: "agl тут не перезапускається: запусти його знову",
+    };
+
     pub const DAEMON_FAILED: Msg = Msg {
         en: "the daemon: {detail}",
         uk: "демон: {detail}",
@@ -1419,6 +1433,11 @@ Forge (сховище артефактів робочої області, agentL
     pub const CMD_PLANE: Msg = Msg {
         en: "the plane and the planes of the directory; /plane <name> starts a new session in it",
         uk: "plane і plane цієї теки; /plane <назва> починає в ньому нову сесію",
+    };
+
+    pub const CMD_RESTART: Msg = Msg {
+        en: "restart the daemon and this REPL on the new build",
+        uk: "перезапустити демона й цей REPL на новій збірці",
     };
 
     /// A switch to another plane (AGL-077, D12).

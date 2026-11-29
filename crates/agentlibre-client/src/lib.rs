@@ -218,6 +218,41 @@ enum Program {
     OnPath,
 }
 
+/// The program a client re-execs to take its session back on the new
+/// build (AGL-147, D1): argv[0] when it names a path, else `agl` as the
+/// PATH names it. `/proc/self/exe` names the build that is dying, so it
+/// is never the one; without an argv at all there is no program.
+pub fn resume_program() -> Option<OsString> {
+    let argv0 = std::env::args_os().next()?;
+    Some(if Path::new(&argv0).is_absolute() {
+        argv0
+    } else {
+        "agl".into()
+    })
+}
+
+/// Waits out a daemon's restart (AGL-147, D1): the socket that still
+/// answers has `gone` to fall, then `back` to answer again — the seconds
+/// of a unit restarting, not of a human. A daemon that never falls had
+/// its time and the wait is over; `false` only when a dead socket takes
+/// longer than `back` to answer again.
+pub fn wait_socket(socket: &Path, gone: Duration, back: Duration) -> bool {
+    let since = Instant::now();
+    while UnixStream::connect(socket).is_ok() && since.elapsed() <= gone {
+        thread::sleep(Duration::from_millis(50));
+    }
+    let since = Instant::now();
+    loop {
+        if UnixStream::connect(socket).is_ok() {
+            return true;
+        }
+        if since.elapsed() > back {
+            return false;
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
+}
+
 /// Starts the daemon apart from this process and waits until its socket
 /// answers (D6). Where the `agl-daemon` unit is installed, systemd owns
 /// that one: the client asks the user manager for it and forks nothing
@@ -303,6 +338,15 @@ mod tests {
         );
         assert_eq!(socket_of_env(vars(&[("XDG_RUNTIME_DIR", "relative")])), None);
         assert_eq!(socket_of_env(vars(&[])), None);
+    }
+
+    /// The program of an absolute argv[0] is itself, as the PATH's `agl`
+    /// is when the word carries no path (AGL-147, D1).
+    #[test]
+    fn the_resume_program_avoids_the_dying_build() {
+        let argv0 = std::env::args_os().next().unwrap();
+        assert!(Path::new(&argv0).is_absolute());
+        assert_eq!(resume_program().unwrap(), argv0);
     }
 
     /// The marker `systemctl --user cat` prints before a unit's text, and

@@ -19,11 +19,14 @@ mod voice;
 use std::collections::VecDeque;
 use std::cell::RefCell;
 use std::io;
+use std::os::unix::process::CommandExt;
 use std::path::PathBuf;
 use std::process::ExitCode;
+use std::process::Command as Process;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread;
+use std::time::Duration;
 
 use dock::{Dock, PanelKey, SendMode};
 use editor::{Editor, MenuItem, Outcome, save_history};
@@ -225,6 +228,8 @@ enum Request {
     Memory(String, Memory),
     /// `/compact`.
     Compact,
+    /// `/restart`: the daemon's own restart (AGL-147, D3).
+    Restart,
 }
 
 impl Request {
@@ -243,6 +248,7 @@ impl Request {
             Request::Rename(_) => 7,
             Request::Memory(..) => 8,
             Request::Compact => 9,
+            Request::Restart => 10,
         }
     }
 }
@@ -655,7 +661,7 @@ impl Input {
                 self.control.wake.notify_all();
                 true
             }
-            "/quit" | "/exit" | "/new" | "/compact" => {
+            "/quit" | "/exit" | "/new" | "/compact" | "/restart" => {
                 let mut inner = self.control.lock();
                 if inner.busy() {
                     drop(inner);
@@ -667,6 +673,8 @@ impl Input {
                     inner.pending.clear();
                 } else if name == "/compact" {
                     inner.requests.push(Request::Compact);
+                } else if name == "/restart" {
+                    inner.requests.push(Request::Restart);
                 } else {
                     inner.requests.push(Request::Quit);
                 }
@@ -1119,6 +1127,8 @@ enum Next {
     Planes,
     /// `/plane <name>` (AGL-077, D12).
     PlaneSwitch(String),
+    /// `/restart`: the daemon's own restart (AGL-147, D3).
+    Restart,
     Quit,
 }
 
@@ -1236,6 +1246,7 @@ fn wait_for_next(control: &Control, poll: &mut dyn FnMut()) -> Next {
                     interrupt::reset();
                     Next::Compact
                 }
+                Request::Restart => Next::Restart,
             };
         }
         if let Some(message) = inner.queue.pop_front() {
@@ -1683,6 +1694,18 @@ pub fn run(setup: Setup) -> Result<End, Error> {
                     record(format!("/function {name}"), true, Some(text))
                 }
             },
+            // `/restart` (AGL-147, D3): the daemon hears the word and moves
+            // its own unit; its socket closes, and the end of the loop
+            // waits out the return and re-execs this REPL on the new build.
+            Next::Restart => {
+                if !record("/restart".into(), false, None) {
+                    gone = true;
+                    break;
+                }
+                let _ = remote.daemon_restart();
+                gone = true;
+                break;
+            }
             Next::New => {
                 if !record("/new".into(), false, None) {
                     gone = true;
@@ -1874,9 +1897,41 @@ pub fn run(setup: Setup) -> Result<End, Error> {
     voice.cancel();
     dock.finish();
     if gone {
+        // AGL-147, D1: the daemon's going is waited out, not echoed: when
+        // its socket answers again, the program of the new build takes
+        // this terminal and this session back; the exec leaves no after.
+        take_daemon_back(&paths, &session.borrow().id, lang);
         return Err(Error::Surface(agentlibre_surface::Error::Client(agentlibre_client::Error::Gone)));
     }
     Ok(end)
+}
+
+/// The seconds of a unit restarting, not of a human (AGL-147, D1): how
+/// long a daemon that still answers may take to die, and a dead one to
+/// answer again.
+const DAEMON_DOWN: Duration = Duration::from_secs(10);
+const DAEMON_UP: Duration = Duration::from_secs(30);
+
+/// Wait out the daemon's restart and exec the program of the new build on
+/// this session (AGL-147, D1); the exec answers nothing. `false` when the
+/// human must start agl again himself: no program, no socket, or an exec
+/// that failed — and the REPL ends as it always did.
+fn take_daemon_back(paths: &Paths, session: &str, lang: Lang) {
+    let no = || eprintln!("{}", tr!(lang, m::DAEMON_RESTART_MANUAL));
+    let Some(program) = agentlibre_client::resume_program() else {
+        return no();
+    };
+    let Some(runtime) = paths.runtime.as_deref() else {
+        return no();
+    };
+    eprintln!("{}", tr!(lang, m::DAEMON_WAIT_RETURN));
+    if !agentlibre_client::wait_socket(&agentlibre_client::socket_path(runtime), DAEMON_DOWN, DAEMON_UP) {
+        return no();
+    }
+    // The exec runs no Drop: the terminal is given back by hand first.
+    term::restore();
+    let error = Process::new(program).arg("--resume").arg(session).exec();
+    eprintln!("agl: {error}");
 }
 
 #[cfg(test)]

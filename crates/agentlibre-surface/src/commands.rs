@@ -38,7 +38,7 @@ pub struct Slash {
 }
 
 /// The slash commands, in the order `/help` lists them (AGL-121, D9).
-pub const SLASH: [Slash; 13] = [
+pub const SLASH: [Slash; 14] = [
     Slash { name: "/quit", prints: false, asks: false, surfaces: BOTH },
     Slash { name: "/exit", prints: false, asks: false, surfaces: BOTH },
     Slash { name: "/help", prints: true, asks: false, surfaces: BOTH },
@@ -50,6 +50,7 @@ pub const SLASH: [Slash; 13] = [
     Slash { name: "/rename", prints: false, asks: false, surfaces: BOTH },
     Slash { name: "/new", prints: false, asks: false, surfaces: BOTH },
     Slash { name: "/compact", prints: false, asks: false, surfaces: BOTH },
+    Slash { name: "/restart", prints: false, asks: false, surfaces: REPL },
     Slash { name: "/function", prints: false, asks: false, surfaces: REPL },
     Slash { name: "/plane", prints: false, asks: false, surfaces: REPL },
 ];
