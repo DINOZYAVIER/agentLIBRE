@@ -29,6 +29,9 @@ pub enum Error {
     /// `transcribe` of a draft for a session whose whisper has no draft
     /// server set (AGL-127, D4).
     NoDraft,
+    /// `DaemonRestart` of a daemon the user manager does not hold, so there
+    /// is no unit to move (AGL-147, D3).
+    NoUnit,
 }
 
 impl Error {
@@ -43,6 +46,7 @@ impl Error {
             Self::NoTranscriber { id } => tr!(lang, NO_TRANSCRIBER, id = id),
             Self::BadAudio => tr!(lang, BAD_AUDIO).to_string(),
             Self::NoDraft => tr!(lang, NO_DRAFT).to_string(),
+            Self::NoUnit => tr!(lang, NO_UNIT).to_string(),
         }
     }
 }
@@ -75,6 +79,12 @@ const BAD_AUDIO: Msg = Msg {
 const NO_DRAFT: Msg = Msg {
     en: "no draft server is set for this session's whisper",
     uk: "для whisper цієї сесії не задано сервера чернетки",
+};
+
+/// `Error::NoUnit`.
+const NO_UNIT: Msg = Msg {
+    en: "the daemon runs outside a user unit, so it cannot be restarted by itself",
+    uk: "демон поза юнітом користувача, тож сам себе перезапустити не може",
 };
 
 impl From<CoreError> for Error {

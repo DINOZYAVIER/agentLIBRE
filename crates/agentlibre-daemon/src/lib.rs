@@ -667,4 +667,17 @@ mod tests {
         })
     }
 
+    /// A forked daemon has no unit of its own: `DaemonRestart` is refused
+    /// (AGL-147, D3), and the refusal stands before any `systemd-run` — a
+    /// test's daemon never asks the machine's manager to move anything.
+    #[test]
+    fn a_forked_daemon_refuses_its_own_restart() {
+        let dir = TempDir::new();
+        let (_paths, socket) = daemon(&dir);
+        let (mut client, _) = Client::new(&socket, proto::VERSION);
+        let Reply::Refused { error } = client.ask(&Request::DaemonRestart) else {
+            panic!("a forked daemon is no unit to restart")
+        };
+        assert!(error.contains("unit"), "{error}");
+    }
 }

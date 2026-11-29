@@ -36,7 +36,9 @@ pub fn allowed(request: &Request) -> bool {
         | Request::Function { .. }
         // The inbox of a run has no panel on a device yet (AGL-145).
         | Request::Queue { .. }
-        | Request::Unqueue { .. } => false,
+        | Request::Unqueue { .. }
+        // The daemon's own death is no device's command (AGL-147, D3).
+        | Request::DaemonRestart => false,
     }
 }
 

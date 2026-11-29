@@ -1,5 +1,9 @@
 //! The clients' half of the daemon: the connection, `request`'s parse and send, the asking (AGL-121, D28): split off `daemon/mod.rs`.
 
+use std::process::{Command as Process, Stdio};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use agentlibre_client::DAEMON_UNIT;
 use crate::session::{inbox_of, tell_inbox};
 use super::*;
 
@@ -265,6 +269,22 @@ impl Daemon {
                 self.release(client, Some(&session));
                 Some(Reply::Ok)
             }
+            // The daemon's own death, asked for its restart (AGL-147, D3).
+            // Only the daemon its manager holds has a unit to move: the
+            // main pid of the unit must be this process, else a forked one
+            // would restart another daemon and keep its place. The word
+            // goes back first, then a detached transient unit restarts it:
+            // a command run inside the daemon's cgroup dies with it, so
+            // the unit is made outside, on the user manager. This is the
+            // same road the plane `agl`'s `restart` state runs; the engine
+            // is left alone (D2).
+            Request::DaemonRestart => {
+                if unit_main_pid(DAEMON_UNIT) != Some(std::process::id()) {
+                    return refused(Error::NoUnit);
+                }
+                thread::spawn(Self::restart_unit);
+                Some(Reply::Ok)
+            }
             // Answered while a command runs (AGL-126, D10), at one point of
             // what the session sends: under the lock `tell` sends under.
             Request::History { session } => {
@@ -351,6 +371,32 @@ impl Daemon {
         if let Some(out) = out {
             write(&out, reply);
         }
+    }
+
+    /// Asks the user manager to restart the daemon's unit (AGL-147, D3):
+    /// a detached transient unit runs `systemctl --user restart`, made
+    /// outside the daemon so it outlives the process it ends. The second in
+    /// its name keeps one ask from colliding with a failed earlier one. No
+    /// word on failure: the asker learns of it from the socket that stays.
+    fn restart_unit() {
+        let second = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|since| since.as_secs())
+            .unwrap_or(0);
+        let unit = format!("agl-daemon-restart-{second}");
+        let _ = Process::new("systemd-run")
+            .args([
+                "--user",
+                "--collect",
+                "--unit",
+                &unit,
+                "systemctl",
+                "--user",
+                "restart",
+                DAEMON_UNIT,
+            ])
+            .stdin(Stdio::null())
+            .output();
     }
 
     /// Who answers a run's questions (D11; AGL-125, D7): the client that

@@ -15,6 +15,7 @@ pub mod init;
 pub mod memory;
 pub mod notify;
 pub mod plane;
+pub mod restart;
 pub mod search;
 pub mod send;
 pub mod serve;

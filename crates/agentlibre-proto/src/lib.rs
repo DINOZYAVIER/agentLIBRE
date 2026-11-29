@@ -97,6 +97,11 @@ pub enum Request {
     },
     /// The answer to a plane's question (D11); `None`, no answer.
     Answer { question: u64, answer: Option<String> },
+    /// The daemon's own restart (AGL-147, D3): its unit moves and its
+    /// clients wait it out; refused when the daemon has no unit to move.
+    /// One road for the flow's state, the human's `agl restart` and the
+    /// agent's ask; nothing of it touches the engine (D2).
+    DaemonRestart,
     /// The client no longer holds the session (D12).
     Close { session: String },
     /// A session's past: its events (AGL-073, D10).

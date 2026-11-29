@@ -45,6 +45,8 @@ pub enum Command {
     /// `agl send <session> <message>`: posted into a session, and left to it
     /// (AGL-125, D4, D5).
     Send { session: String, message: String },
+    /// `agl restart`: the daemon moves its own unit (AGL-147, D3).
+    Restart,
     /// `agl notify`: the running sessions told on the desktop (AGL-074,
     /// D2).
     Notify,
@@ -65,6 +67,7 @@ pub enum HelpTopic {
     Plane,
     Session,
     Send,
+    Restart,
     Daemon,
     Notify,
     Bridge,
@@ -290,6 +293,7 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, Error>
         Some("plane") => HelpTopic::Plane,
         Some("session") => HelpTopic::Session,
         Some("send") => HelpTopic::Send,
+        Some("restart") => HelpTopic::Restart,
         Some("daemon") => HelpTopic::Daemon,
         Some("notify") => HelpTopic::Notify,
         Some("bridge") => HelpTopic::Bridge,
@@ -319,6 +323,7 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, Error>
         HelpTopic::Plane => plane_args(args),
         HelpTopic::Session => session_args(args),
         HelpTopic::Send => send_args(args),
+        HelpTopic::Restart => restart_args(args),
         HelpTopic::Daemon => daemon_args(args),
         HelpTopic::Notify => notify_args(args),
         HelpTopic::Bridge => bridge_args(args),
@@ -386,6 +391,14 @@ fn send_args(mut args: impl Iterator<Item = OsString>) -> Result<Command, Error>
     match args.next() {
         Some(extra) => Err(Error::UnknownOption(text(extra)?)),
         None => Ok(Command::Send { session, message }),
+    }
+}
+
+/// `agl restart`: no arguments (AGL-147, D3).
+fn restart_args(mut args: impl Iterator<Item = OsString>) -> Result<Command, Error> {
+    match args.next() {
+        None => Ok(Command::Restart),
+        Some(other) => Err(Error::UnknownOption(text(other)?)),
     }
 }
 

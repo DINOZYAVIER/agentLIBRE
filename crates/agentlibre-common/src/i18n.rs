@@ -568,6 +568,28 @@ The daemon (the planes of the sessions, served on one socket):
            жодного немає. Працює, доки його не зупинять, як юніт.",
     };
 
+    /// The usage of `agl restart` (AGL-147, D3).
+    pub const HELP_RESTART_USAGE: Msg = Msg {
+        en: "agl restart",
+        uk: "agl restart",
+    };
+
+    /// The section of `agl restart` in the help (AGL-147, D3).
+    pub const HELP_RESTART: Msg = Msg {
+        en: "\
+Restarting (agl's own, not the model's):
+  restart  the daemon asks its user unit to restart and ends; the clients
+           wait it out and take their sessions back on the new build, and
+           the engine keeps its weights. Only a daemon held by the user
+           manager answers; a forked one says it has no unit to move",
+        uk: "\
+Перезапуск (самого agl, не моделі):
+  restart  демон просить свій юніт перезапуститися й завершується; клієти
+           дочекуються та забирають сесії вже на новій збірці, а рушій
+           зберігає ваги. Відповідає лише демон, що тримає юніт; окремо
+           запущений каже, що юніта в нього немає",
+    };
+
     pub const HELP_NOTIFY_USAGE: Msg = Msg {
         en: "agl notify",
         uk: "agl notify",
@@ -1001,6 +1023,12 @@ Forge (сховище артефактів робочої області, agentL
     pub const DAEMON_SERVED: Msg = Msg {
         en: "agl is served: another daemon answers on {path}",
         uk: "agl уже обслуговується: на {path} відповідає інший демон",
+    };
+
+    /// `agl restart`'s word as the daemon takes it (AGL-147, D3).
+    pub const DAEMON_RESTARTS: Msg = Msg {
+        en: "the daemon restarts: its clients wait it out, the engine keeps its weights",
+        uk: "демон перезапускається: клієти дочкаються, рушій збереже ваги",
     };
 
     pub const DAEMON_FAILED: Msg = Msg {
