@@ -4,9 +4,14 @@
 //! stays the same, as a change in the prompt's early part makes the server read
 //! all of it again (AGL-047).
 
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
-/// The commit the Nix package was built from: its wrapper sets it.
+/// The version of the Nix package: its wrapper sets it on every Nix build
+/// (AGL-157, D6), the release's plain or develop's with its date (D1, D2).
+pub const VERSION_VAR: &str = "AGENTLIBRE_VERSION";
+/// The commit the Nix package was built from: its wrapper sets it on a
+/// develop build only (AGL-157, D5).
 pub const REV_VAR: &str = "AGENTLIBRE_REV";
 
 /// The file of the session, filled in by the agent: `/new` changes it.
@@ -14,13 +19,19 @@ pub const SESSION_LOG: &str = "{session_log}";
 /// The context size, filled in by the agent: it is read at a turn.
 pub const CONTEXT: &str = "{context}";
 
-/// `agl --version`: the crate's version, and the commit the Nix package was
-/// built from.
-pub fn version(rev: Option<&str>) -> String {
-    let version = env!("CARGO_PKG_VERSION");
-    match rev {
-        Some(rev) => format!("agl {version} ({rev})"),
-        None => format!("agl {version}"),
+/// `agl --version` of this build, from the variables its Nix wrapper sets.
+pub fn version_of(env: &dyn Fn(&str) -> Option<OsString>) -> String {
+    let var = |name| env(name).and_then(|value| value.into_string().ok());
+    version(var(VERSION_VAR).as_deref(), var(REV_VAR).as_deref())
+}
+
+/// `agl --version` (AGL-157): the Nix package's version, with the commit of a
+/// develop build (D5); without Nix, the crate's version marked so (D6, D8).
+pub fn version(nix: Option<&str>, rev: Option<&str>) -> String {
+    match (nix, rev) {
+        (Some(version), Some(rev)) => format!("agl {version} ({rev})"),
+        (Some(version), None) => format!("agl {version}"),
+        (None, _) => format!("agl {} (built outside Nix)", env!("CARGO_PKG_VERSION")),
     }
 }
 
@@ -250,13 +261,21 @@ mod tests {
     }
 
     #[test]
-    fn the_version_names_the_commit_when_it_is_known() {
-        let version = env!("CARGO_PKG_VERSION");
-        assert_eq!(super::version(None), format!("agl {version}"));
+    fn the_version_is_the_nix_packages_and_names_a_develop_commit() {
+        assert_eq!(super::version(Some("0.1.1"), None), "agl 0.1.1");
         assert_eq!(
-            super::version(Some("abc1234")),
-            format!("agl {version} (abc1234)")
+            super::version(Some("0.2.0-develop-2026-12-01"), Some("41169e2")),
+            "agl 0.2.0-develop-2026-12-01 (41169e2)"
         );
+    }
+
+    #[test]
+    fn a_build_outside_nix_says_so() {
+        let version = env!("CARGO_PKG_VERSION");
+        let outside = format!("agl {version} (built outside Nix)");
+        assert_eq!(super::version(None, None), outside);
+        assert_eq!(super::version(None, Some("41169e2")), outside);
+        assert_eq!(super::version_of(&|_| None), outside);
     }
 
     #[test]

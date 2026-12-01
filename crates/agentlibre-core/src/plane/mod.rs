@@ -1158,7 +1158,7 @@ fn about_of(
         wsl::engine_is_windows(),
     );
     let now = agentlibre_common::clock::utc_now();
-    let version = about::version(env(about::REV_VAR).and_then(|rev| rev.into_string().ok()).as_deref());
+    let version = about::version_of(env);
     let (server_kind, model) = match settings.server.kind() {
         ServerKind::Strata => ("strata", settings.server.strata_name.as_deref()),
         ServerKind::Llama => ("llama", settings.server.model.as_deref()),

@@ -48,7 +48,18 @@
       # The name and the description from the terminal's crate, the version
       # of the workspace, one for both crates (AGL-067, D2).
       cargo = lib.importTOML ./crates/agentlibre-terminal/Cargo.toml;
-      version = (lib.importTOML ./Cargo.toml).workspace.package.version;
+      cargoVersion = (lib.importTOML ./Cargo.toml).workspace.package.version;
+      # A release carries a plain version; develop carries the next one with
+      # `-develop`, and its build adds the date of its commit and names the
+      # commit (AGL-157, D1-D5).
+      develop = lib.hasSuffix "-develop" cargoVersion;
+      date = self.lastModifiedDate;
+      version =
+        if develop then
+          "${cargoVersion}-${builtins.substring 0 4 date}-${builtins.substring 4 2 date}-${builtins.substring 6 2 date}"
+        else
+          cargoVersion;
+      rev = self.shortRev or self.dirtyShortRev or "unknown";
 
       # The helper programs agl runs by their absolute paths (AGL-040;
       # AGL-039, D15). systemd-run and systemctl stay the system's (AGL-039,
@@ -164,7 +175,8 @@
               --set AGENTLIBRE_TOOLS ${tools}/bin \
               --set AGENTLIBRE_NIX $out/share/agentLIBRE/nix \
               --set AGENTLIBRE_FUNCTIONS ${functions} \
-              --set AGENTLIBRE_REV ${self.shortRev or self.dirtyShortRev or "unknown"}
+              --set AGENTLIBRE_VERSION ${version} \
+              ${lib.optionalString develop "--set AGENTLIBRE_REV ${rev}"}
           done
         '';
         meta = {

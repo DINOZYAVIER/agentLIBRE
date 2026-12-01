@@ -172,8 +172,7 @@ fn run(
     let plane = plane.as_deref();
     let args = match command {
         Command::Version => {
-            let rev = env(about::REV_VAR).and_then(|rev| rev.into_string().ok());
-            let _ = writeln!(io::stdout(), "{}", about::version(rev.as_deref()));
+            let _ = writeln!(io::stdout(), "{}", about::version_of(&env));
             return Ok(ExitCode::SUCCESS);
         }
         Command::Help(topic) => {
@@ -373,14 +372,13 @@ fn run(
     }
     // The engine agl launched is the daemon's now, stopped when no plane
     // uses it (AGL-076, D16); the sessions are the repl crate's (AGL-131, D4).
-    let rev = env(about::REV_VAR).and_then(|rev| rev.into_string().ok());
     agentlibre_repl::run(agentlibre_repl::Options {
         paths,
         repl: ReplSettings::of(&user),
         colors: user.colors,
         cwd,
         lang: *lang,
-        version: about::version(rev.as_deref()),
+        version: about::version_of(&env),
         args: agentlibre_repl::Args {
             prompt: args.prompt.clone(),
             resume: args.resume.clone(),
