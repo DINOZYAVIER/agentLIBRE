@@ -56,6 +56,10 @@ consequences.
 ## Git
 
 - `develop` takes the work; `master` takes `develop` only at the human's word.
+- A release: `nix run .#release -- <next>`, at the human's word only:
+  it tags the version of `Cargo.toml` without `-develop`, moves
+  `master` to it and puts `<next>-develop` on `develop`; it pushes
+  nothing.
 - A task is a short series of small commits, one concern each.
 - Conventional Commits with the AGL-XXX of the task: `fix(memory): ... (AGL-058)`.
   The body says why, when the subject does not.
