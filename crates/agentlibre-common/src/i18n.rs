@@ -1359,6 +1359,13 @@ Forge (сховище артефактів робочої області, agentL
         uk: "щоб продовжити: agl --resume {id} -p \"...\"",
     };
 
+    /// The goodbye of a REPL whose terminal went away (AGL-154, D4): the
+    /// reason, and the line that brings the session back.
+    pub const END_LOST: Msg = Msg {
+        en: "the terminal went away: {reason}\nto come back: agl --resume {id}",
+        uk: "термінал зник: {reason}\nщоб повернутися: agl --resume {id}",
+    };
+
     /// The hint of an empty prompt.
     pub const HINT: Msg = Msg {
         en: "Type a message or / for commands",

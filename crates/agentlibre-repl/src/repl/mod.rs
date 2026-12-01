@@ -19,6 +19,7 @@ mod voice;
 use std::collections::VecDeque;
 use std::cell::RefCell;
 use std::io;
+use std::io::Write;
 use std::os::unix::process::CommandExt;
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -38,7 +39,7 @@ use transcript::{Presenter, Screen};
 
 use crate::Setup;
 use agentlibre_client::{Command, Surface};
-use agentlibre_proto::{self as proto, CommandLine, Done, Event, PhaseTime, Report, Sent, StopReason, Told, TurnEnd};
+use agentlibre_proto::{self as proto, CommandLine, Done, EndReason, Event, PhaseTime, Report, Sent, StopReason, Told, TurnEnd};
 
 use agentlibre_common::media::{Kind, Pending, Source};
 use agentlibre_common::reasoning::ReasoningLevel;
@@ -208,6 +209,8 @@ type OpenBrowser = Box<
 enum Request {
     /// `/quit`, `/exit`, Ctrl-D, Ctrl-C on an empty prompt.
     Quit,
+    /// The terminal went away, not a word of the human (AGL-154, D1).
+    Lost(EndReason),
     /// `/new`.
     New,
     /// `/function`: the list of the Functions (AGL-036, D9).
@@ -239,6 +242,7 @@ impl Request {
     fn rank(&self) -> u8 {
         match self {
             Request::Quit => 0,
+            Request::Lost(_) => 0,
             Request::New => 1,
             Request::Functions => 2,
             Request::Switch(_) => 3,
@@ -856,6 +860,13 @@ impl Input {
         self.control.wake.notify_all();
     }
 
+    /// A read of stdin that returned 0 or failed: the terminal went
+    /// away, not a word of the human (AGL-154, D1).
+    fn lost(&self, reason: EndReason) {
+        self.control.lock().requests.push(Request::Lost(reason));
+        self.control.wake.notify_all();
+    }
+
     fn key(&self, key: Key) {
         if self.voice.recording() && matches!(key, Key::Escape | Key::Ctrl('c')) {
             // Not a stop of the turn: only the recording is cancelled (D2).
@@ -1080,8 +1091,12 @@ fn input_loop(input: Input, done: Arc<AtomicBool>) {
                     continue;
                 }
             }
-            Ok(Some(0)) | Err(_) => {
-                input.end_of_input();
+            Ok(Some(0)) => {
+                input.lost(EndReason::Eof);
+                return;
+            }
+            Err(_) => {
+                input.lost(EndReason::Eio);
                 return;
             }
             Ok(Some(n)) => parser.feed(&buffer[..n]),
@@ -1160,6 +1175,9 @@ enum Next {
     PlaneSwitch(String),
     /// `/restart`: the daemon's own restart (AGL-147, D3).
     Restart,
+    /// The terminal went away, not a word of the human (AGL-154, D1):
+    /// the record says `end`, not `/quit`, and the exit code is its own.
+    Lost(EndReason),
     Quit,
 }
 
@@ -1263,6 +1281,7 @@ fn wait_for_next(control: &Control, poll: &mut dyn FnMut()) -> Next {
         if let Some(request) = inner.requests.take() {
             return match request {
                 Request::Quit => Next::Quit,
+                Request::Lost(reason) => Next::Lost(reason),
                 Request::New => Next::New,
                 Request::Functions => Next::Functions,
                 Request::Switch(name) => Next::Switch(name),
@@ -1596,6 +1615,9 @@ pub fn run(setup: Setup) -> Result<End, Error> {
     };
     let mut gone = false;
     let mut end = End::Exit(ExitCode::SUCCESS);
+    // The reason of a terminal that went away, told on the screen after
+    // the dock lets go of it (AGL-154, D4).
+    let mut lost: Option<EndReason> = None;
     // A turn another client started, drawn open at the prompt (AGL-078).
     let mut foreign = false;
     loop {
@@ -1650,6 +1672,15 @@ pub fn run(setup: Setup) -> Result<End, Error> {
         let kept = match next {
             Next::Quit => {
                 record("/quit".into(), false, None);
+                break;
+            }
+            // D1 (AGL-154): the terminal went away, not a word of the
+            // human — the record says `end`, not a `/quit` he did not
+            // type, and the exit code stands apart from a quit's.
+            Next::Lost(reason) => {
+                let _ = ask(Command::End(reason), &mut drop);
+                lost = Some(reason);
+                end = End::Exit(ExitCode::FAILURE);
                 break;
             }
             Next::Functions => {
@@ -1927,6 +1958,17 @@ pub fn run(setup: Setup) -> Result<End, Error> {
     // A recording that goes keeps nothing, and ffmpeg is stopped (AGL-016).
     voice.cancel();
     dock.finish();
+    // D4 (AGL-154): the goodbye on the screen the pane keeps — the reason
+    // the terminal went and the line that brings the session back.
+    if let Some(reason) = lost {
+        let reason = match reason {
+            EndReason::Eof => "eof",
+            EndReason::Eio => "eio",
+        };
+        // The write may itself meet the dead terminal: say it and let
+        // it fail, do not panic on the goodbye.
+        let _ = writeln!(io::stderr(), "{}", tr!(lang, m::END_LOST, reason = reason, id = session.borrow().id));
+    }
     if gone {
         // AGL-147, D1: the daemon's going is waited out, not echoed: when
         // its socket answers again, the program of the new build takes
@@ -3089,6 +3131,17 @@ mod tests {
     }
 
     #[test]
+    fn a_lost_terminal_is_not_a_quit() {
+        // AGL-154, D1: a read of stdin that returned 0 or failed carries
+        // its reason of its own; no `/quit` stands where the human said
+        // nothing, and the record made of it is `end` (D2).
+        let f = fixture();
+        f.input.lost(EndReason::Eof);
+        assert!(!f.inner().requests.quit());
+        assert!(f.inner().requests.contains(&Request::Lost(EndReason::Eof)));
+    }
+
+    #[test]
     fn the_main_thread_takes_what_the_user_sent() {
         let control = Control::new(Info::default(), None);
         control.lock().queue.push_back("one".into());
@@ -3109,6 +3162,10 @@ mod tests {
         assert!(control.lock().running);
         control.lock().requests.push(Request::Quit);
         assert!(matches!(wait_for_next(&control, &mut || {}), Next::Quit));
+        // A terminal that went away takes the main thread as a quit does
+        // (AGL-154, D1).
+        control.lock().requests.push(Request::Lost(EndReason::Eio));
+        assert!(matches!(wait_for_next(&control, &mut || {}), Next::Lost(EndReason::Eio)));
     }
 
     #[derive(Default)]

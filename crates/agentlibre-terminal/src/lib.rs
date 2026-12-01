@@ -104,13 +104,31 @@ fn tmux_attach() -> Vec<String> {
 }
 
 /// The tmux arguments of a command: `prefix`, then `--` and the program
-/// with its arguments, each word quoted so tmux's shell join keeps it whole.
+/// with its arguments, then the chained options (see [`pane_command`]).
 fn tmux_run(prefix: &[&str], program: &std::ffi::OsStr, raw: &[OsString]) -> Vec<String> {
     let mut command: Vec<String> = prefix.iter().map(|arg| (*arg).to_owned()).collect();
     command.push("--".into());
-    command.push(shell_quote(program));
-    command.extend(raw.iter().map(|arg| shell_quote(arg)));
+    command.push(pane_command(program, raw));
+    // D4 (AGL-154): a pane whose `agl` died stays for reading — its own
+    // screen, not tmux's message over it; a clean exit closes as ever.
+    command.extend([";".into(), "set-option".into(), "remain-on-exit".into(), "on".into()]);
+    command.extend([";".into(), "set-option".into(), "remain-on-exit-format".into(), String::new()]);
     command
+}
+
+/// The pane's command: the program and its arguments quoted, and, when it
+/// dies by its own code, one key's wait over its last screen before the
+/// pane closes; with stdin gone too, `remain-on-exit` keeps that screen
+/// (AGL-154, D4). A clean exit closes the pane as ever. The exit code
+/// travels with it.
+fn pane_command(program: &std::ffi::OsStr, raw: &[OsString]) -> String {
+    let mut pane = shell_quote(program);
+    for arg in raw {
+        pane.push(' ');
+        pane.push_str(&shell_quote(arg));
+    }
+    pane.push_str("; rc=$?; if [ $rc -eq 0 ]; then tmux kill-pane; elif read -r _; then tmux kill-pane; fi; exit $rc");
+    pane
 }
 
 /// Whether the session of the machine stands (AGL-149, D4): `tmux
@@ -511,11 +529,17 @@ mod tests {
                 "-s",
                 "agl",
                 "--",
-                "'agl'",
-                "'--plane'",
-                "'it'\\''s'",
-                "'--resume'",
-                "'last'",
+                // D4 (AGL-154): one shell command — the program, and when it
+                // dies a wait for one key; `remain-on-exit` keeps the screen.
+                "'agl' '--plane' 'it'\\''s' '--resume' 'last'; rc=$?; if [ $rc -eq 0 ]; then tmux kill-pane; elif read -r _; then tmux kill-pane; fi; exit $rc",
+                ";",
+                "set-option",
+                "remain-on-exit",
+                "on",
+                ";",
+                "set-option",
+                "remain-on-exit-format",
+                "",
             ]
         );
     }
@@ -535,9 +559,15 @@ mod tests {
                 "-t",
                 "agl",
                 "--",
-                "'agl'",
-                "'--plane'",
-                "'it'\\''s'",
+                "'agl' '--plane' 'it'\\''s'; rc=$?; if [ $rc -eq 0 ]; then tmux kill-pane; elif read -r _; then tmux kill-pane; fi; exit $rc",
+                ";",
+                "set-option",
+                "remain-on-exit",
+                "on",
+                ";",
+                "set-option",
+                "remain-on-exit-format",
+                "",
             ]
         );
         assert_eq!(tmux_attach(), ["attach", "-t", "agl"]);
