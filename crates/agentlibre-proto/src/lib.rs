@@ -85,6 +85,12 @@ pub enum Request {
         session: String,
         lines: Vec<CommandLine>,
     },
+    /// The REPL's terminal went away: an `end` of its own kind, not a
+    /// `/quit` the human typed (AGL-154, D1, D2).
+    End {
+        session: String,
+        reason: EndReason,
+    },
     /// An audio's text (D15), by the whisper, or the draft server when
     /// `draft`, of the session `session` (AGL-136, D1).
     Transcribe {

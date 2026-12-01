@@ -38,7 +38,9 @@ pub fn allowed(request: &Request) -> bool {
         | Request::Queue { .. }
         | Request::Unqueue { .. }
         // The daemon's own death is no device's command (AGL-147, D3).
-        | Request::DaemonRestart => false,
+        | Request::DaemonRestart
+        // A device has no terminal to lose (AGL-154, D1).
+        | Request::End { .. } => false,
     }
 }
 

@@ -215,6 +215,10 @@ pub fn event(event: Event) -> wire::Event {
         }),
         Event::Stir { attempt, error } => wire::Event::Stir { attempt, error },
         Event::Stop(reason) => wire::Event::Stop(stop_reason(reason)),
+        Event::End(reason) => wire::Event::End(match reason {
+            crate::session::EndReason::Eof => wire::EndReason::Eof,
+            crate::session::EndReason::Eio => wire::EndReason::Eio,
+        }),
         Event::Memory { name, kind, text } => wire::Event::Memory {
             name,
             kind: memory_kind(kind),

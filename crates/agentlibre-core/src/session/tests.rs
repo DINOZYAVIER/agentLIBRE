@@ -126,6 +126,24 @@ fn write_and_read_back() {
 }
 
 #[test]
+fn the_end_of_a_lost_terminal_round_trips() {
+    // AGL-154, D2: an `end` with its reason is a line of its own kind and
+    // reads back like the others; a session ending so opens again as any.
+    let dir = TempDir::new();
+    let events = [Event::End(EndReason::Eof), Event::End(EndReason::Eio)];
+    let mut session = Session::create(&dir.0, "coder", Path::new("/w")).unwrap();
+    for event in &events {
+        session.append(event.clone()).unwrap();
+    }
+    let text = fs::read_to_string(dir.0.join(format!("{}.jsonl", session.id))).unwrap();
+    let lines: Vec<Json> = text.lines().map(|l| serde_json::from_str(l).unwrap()).collect();
+    assert_eq!(lines[1], json!({"type": "end", "reason": "eof", "time": lines[1]["time"]}));
+    assert_eq!(lines[2]["reason"], "eio");
+    let reopened = Session::open(&dir.0, &session.id).unwrap();
+    assert_eq!(reopened.events, events);
+}
+
+#[test]
 fn the_transition_lines_are_read_beside_the_events() {
     let dir = TempDir::new();
     let mut session = Session::create(&dir.0, "minimal", Path::new("/w")).unwrap();

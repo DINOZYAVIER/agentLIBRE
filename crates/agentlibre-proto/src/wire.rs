@@ -173,6 +173,8 @@ pub enum Event {
         error: String,
     },
     Stop(StopReason),
+    /// A REPL ended by a lost terminal (AGL-154, D1, D2).
+    End(EndReason),
     Memory {
         name: String,
         kind: MemoryKind,
@@ -221,6 +223,13 @@ pub enum StopReason {
     ServerError,
     Interrupted,
     StirLimit,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EndReason {
+    Eof,
+    Eio,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

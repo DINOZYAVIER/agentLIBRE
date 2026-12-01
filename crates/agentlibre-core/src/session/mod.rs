@@ -68,6 +68,27 @@ impl StopReason {
     }
 }
 
+/// Why a REPL ended for no word of the human (AGL-154, D1, D2): its
+/// terminal went away. Not a `Stop`, which ends a turn, not a REPL.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EndReason {
+    /// A read of stdin returned 0: the terminal is gone.
+    Eof,
+    /// A read of stdin failed (an `EIO`): the terminal is gone.
+    Eio,
+}
+
+impl EndReason {
+    const ALL: [EndReason; 2] = [EndReason::Eof, EndReason::Eio];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            EndReason::Eof => "eof",
+            EndReason::Eio => "eio",
+        }
+    }
+}
+
 /// The kind of the agent's write to the forge (AGL-008): the word of
 /// the `[forge: …]` marker line.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -231,6 +252,9 @@ pub enum Event {
         error: String,
     },
     Stop(StopReason),
+    /// A REPL ended by a lost terminal, not by a human's word (AGL-154,
+    /// D1, D2); its reason says how stdin went.
+    End(EndReason),
     /// A write of the `memory` tool or of `/remember` (AGL-006, M36): the
     /// entry, what was done and the text that was written.
     Memory {
@@ -833,6 +857,7 @@ impl Session {
                 }
                 Event::State(_)
                 | Event::Stop(_)
+                | Event::End(_)
                 | Event::Forge { .. }
                 | Event::Media(_)
                 | Event::Memory { .. }
@@ -1190,6 +1215,7 @@ fn event_json(event: &Event) -> Json {
             json
         }
         Event::Stop(reason) => json!({"type": "stop", "reason": reason.name()}),
+        Event::End(reason) => json!({"type": "end", "reason": reason.name()}),
         Event::Compact { summary, question } => {
             let mut json = json!({"type": "compact", "summary": summary});
             if let Some(question) = question {
@@ -1315,6 +1341,11 @@ pub fn event_from_json(json: &Json) -> Option<Event> {
         },
         "stop" => Event::Stop(
             StopReason::ALL
+                .into_iter()
+                .find(|r| json["reason"] == r.name())?,
+        ),
+        "end" => Event::End(
+            EndReason::ALL
                 .into_iter()
                 .find(|r| json["reason"] == r.name())?,
         ),

@@ -35,6 +35,8 @@ pub enum Command {
     Compact { reasoning: Option<String> },
     /// The lines of a surface's own commands, for the session's record.
     Record(Vec<proto::CommandLine>),
+    /// The terminal went away: an `end` of its own kind (AGL-154, D1, D2).
+    End(proto::EndReason),
 }
 
 /// Who answers a plane's question: its kind and text in, the answer out.
@@ -189,6 +191,10 @@ impl Remote {
             Command::Record(lines) => Request::Record {
                 session: session.clone(),
                 lines,
+            },
+            Command::End(reason) => Request::End {
+                session: session.clone(),
+                reason,
             },
         };
         // What a turn another client started sent while this one waited is

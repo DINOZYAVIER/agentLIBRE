@@ -609,6 +609,7 @@ fn kinds(session: &Session) -> Vec<&'static str> {
             Event::Forge { .. } => "forge",
             Event::Answer(_) => "answer",
             Event::Stop(_) => "stop",
+            Event::End(_) => "end",
             Event::Compact { .. } => "compact",
             Event::CutOff(_) => "cut_off",
             Event::Media(_) => "media",

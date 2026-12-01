@@ -1157,6 +1157,42 @@ mod tests {
     }
 
     #[test]
+    fn an_end_of_a_lost_terminal_reaches_the_record() {
+        // AGL-154, D1, D2: the client's `End` writes an `end` with its
+        // reason, not a command of `/quit` the human never typed.
+        let dir = TempDir::new();
+        let (paths, socket) = daemon(&dir);
+        let project = dir.0.join("project");
+        std::fs::create_dir_all(&project).unwrap();
+        std::fs::write(
+            paths.config.join("settings.nix"),
+            r#"{ agl, ... }: { function = "fixture-minimal"; server.llama = { url = "http://127.0.0.1:9"; external = true; }; }"#,
+        )
+        .unwrap();
+        let (mut client, _) = Client::new(&socket, proto::VERSION);
+        let Reply::Opened(opened) = client.ask(&open(&project, None)) else {
+            panic!("not opened")
+        };
+        let id = opened.session.id.clone();
+        assert_eq!(
+            client.ask(&Request::End { session: id.clone(), reason: proto::EndReason::Eio }),
+            Reply::Ok
+        );
+        proto::send(&mut client.out, &Request::History { session: id.clone() }).unwrap();
+        let events = loop {
+            match client.next() {
+                Reply::History { session, events, .. } => {
+                    assert_eq!(session, id);
+                    break events;
+                }
+                Reply::Done { .. } | Reply::Ok => {}
+                other => panic!("not the history: {other:?}"),
+            }
+        };
+        assert!(events.contains(&proto::Event::End(proto::EndReason::Eio)), "{events:?}");
+    }
+
+    #[test]
     fn a_second_open_of_a_session_attaches_and_its_idle_time_unloads_it() {
         // D12: one run for the session, held by both clients; AGL-125, D6:
         // it is unloaded once nobody has held it for its time.

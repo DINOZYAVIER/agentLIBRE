@@ -125,6 +125,7 @@ fn event_text(event: &Event, out: &mut String) {
         }
         Event::Stir { attempt, error } => out.push_str(&format!("stir {attempt} {error}\n")),
         Event::Stop(reason) => out.push_str(&format!("stop {}\n", reason.name())),
+        Event::End(reason) => out.push_str(&format!("end {}\n", reason.name())),
         Event::Memory { name, kind, text } => match text {
             Some(text) => labeled(out, &format!("memory {name} {}", kind.name()), text),
             None => out.push_str(&format!("memory {name} {}\n", kind.name())),

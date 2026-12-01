@@ -31,6 +31,7 @@ These are what the history is built from.
 | `state` | `state`: a visit of a state of the policy |
 | `stir` | `attempt`, `error`: a malformed output, tried again |
 | `stop` | `reason` |
+| `end` | `reason` (`eof`, `eio`): the REPL ended because its terminal went away, not by the human's word |
 | `forge`, `memory`, `media` | a write of those tools, a medium of the session |
 
 A long output shows its start and its end in `content`, cut to a limit in tokens,

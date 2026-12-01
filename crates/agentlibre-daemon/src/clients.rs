@@ -237,6 +237,14 @@ impl Daemon {
                     .collect();
                 self.plain(client, &session, Command::Append(events), lang)
             }
+            Request::End { session, reason } => {
+                let reason = match reason {
+                    proto::EndReason::Eof => agentlibre_core::session::EndReason::Eof,
+                    proto::EndReason::Eio => agentlibre_core::session::EndReason::Eio,
+                };
+                let events = vec![agentlibre_core::session::Event::End(reason)];
+                self.plain(client, &session, Command::Append(events), lang)
+            }
             Request::Transcribe { session, audio, draft } => {
                 thread::spawn(move || {
                     let reply = match self.transcribe(&session, audio, draft) {

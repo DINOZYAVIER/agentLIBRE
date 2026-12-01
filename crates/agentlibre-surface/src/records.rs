@@ -527,7 +527,7 @@ impl Fold {
             // AGL-068: a forge or a memory write is in the record of its
             // call (the hint row says what it did); the events keep the
             // writes in the session's file.
-            Event::Forge { .. } | Event::Memory { .. } | Event::Stop(_) => {}
+            Event::Forge { .. } | Event::Memory { .. } | Event::Stop(_) | Event::End(_) => {}
             Event::Media(medium) => self.push(notice(media_line(medium, lang), Role::Muted, None)),
             Event::Compact { summary, .. } => self.push(notice(
                 tr!(lang, m::COMPACTING).to_string(),
