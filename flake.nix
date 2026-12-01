@@ -223,13 +223,35 @@
         ];
       };
 
-      # The known vulnerabilities of `Cargo.lock`, by hand (AGL-058, D16): the
-      # database changes with no commit, so it is no part of `checks`.
-      apps.${system}.audit = {
-        type = "app";
-        program = "${pkgs.writeShellScript "agentLIBRE-audit" ''
-          exec ${pkgs.cargo-audit}/bin/cargo-audit audit --file ${./Cargo.lock} "$@"
-        ''}";
+      apps.${system} = {
+        # The known vulnerabilities of `Cargo.lock`, by hand (AGL-058, D16):
+        # the database changes with no commit, so it is no part of `checks`.
+        audit = {
+          type = "app";
+          program = "${pkgs.writeShellScript "agentLIBRE-audit" ''
+            exec ${pkgs.cargo-audit}/bin/cargo-audit audit --file ${./Cargo.lock} "$@"
+          ''}";
+        };
+
+        # A release in one command (AGL-158): `nix run .#release -- <next>`.
+        # The Nix that runs it checks the flake; git signs with ssh-keygen.
+        release = {
+          type = "app";
+          program = lib.getExe (
+            pkgs.writeShellApplication {
+              name = "agentLIBRE-release";
+              runtimeInputs = [
+                pkgs.git
+                pkgs.openssh
+                pkgs.cargo
+                pkgs.coreutils
+                pkgs.gnused
+                pkgs.gnugrep
+              ];
+              text = builtins.readFile ./pkgs/release.sh;
+            }
+          );
+        };
       };
 
       devShells.${system}.default = pkgs.mkShell {
