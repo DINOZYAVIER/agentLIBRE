@@ -1178,6 +1178,8 @@ mod tests {
             client.ask(&Request::End { session: id.clone(), reason: proto::EndReason::Eio }),
             Reply::Ok
         );
+        // The `end` is written by the time its `Done` arrives.
+        assert!(matches!(client.next(), Reply::Done { .. }));
         proto::send(&mut client.out, &Request::History { session: id.clone() }).unwrap();
         let events = loop {
             match client.next() {
