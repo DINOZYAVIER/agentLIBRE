@@ -118,6 +118,11 @@ impl Daemon {
             let Some(entry) = state.sessions.get_mut(&id) else { continue };
             let held = entry.holders.remove(&client);
             entry.subscribers.remove(&client);
+            // AGL-164, D1: the last watcher's going takes the wait away; a
+            // fresh one arms when a client opens the unfinished turn again.
+            if entry.subscribers.is_empty() {
+                entry.auto = None;
+            }
             // The session lives on, its turn too (AGL-125, D1, D2): its idle
             // clock begins as its last holder leaves.
             if held && entry.holders.is_empty() {

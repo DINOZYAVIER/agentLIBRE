@@ -68,17 +68,29 @@ impl Daemon {
 
     /// Fires the auto `continue` whose wait ran out (AGL-142, D1): the row
     /// was counted when the server broke the turn, and a word of the human
-    /// takes the wait away before it fires (D4).
+    /// takes the wait away before it fires (D4). A wait whose session no
+    /// client watches is spent without a turn (AGL-164, D1).
     pub(super) fn auto_continue(&self) {
-        let due: Vec<String> = {
+        let (due, unwatched): (Vec<String>, Vec<String>) = {
             let state = self.lock();
-            state
-                .sessions
-                .iter()
-                .filter(|(_, entry)| entry.auto.is_some_and(|at| at <= Instant::now()))
-                .map(|(id, _)| id.clone())
-                .collect()
+            let mut watched: Vec<String> = Vec::new();
+            let mut unwatched: Vec<String> = Vec::new();
+            for (id, entry) in &state.sessions {
+                if entry.auto.is_some_and(|at| at <= Instant::now()) {
+                    if entry.subscribers.is_empty() {
+                        unwatched.push(id.clone());
+                    } else {
+                        watched.push(id.clone());
+                    }
+                }
+            }
+            (watched, unwatched)
         };
+        for id in unwatched {
+            if let Some(entry) = self.lock().sessions.get_mut(&id) {
+                entry.auto = None;
+            }
+        }
         for id in due {
             // The wait is spent whether the turn takes it or not (D3).
             {
@@ -202,6 +214,20 @@ impl Daemon {
                     entry.holders.insert(client);
                 }
                 entry.subscribers.insert(client);
+                // AGL-164, D1: the last watcher's going cancelled the wait;
+                // an unfinished turn arms a fresh one for the one that came,
+                // as at the load.
+                let mut armed = None;
+                if entry.auto.is_none()
+                    && entry.opened.session.unfinished.is_some()
+                    && entry.continue_on.max > 0
+                {
+                    entry.auto = Some(Instant::now() + entry.continue_on.after);
+                    armed = Some((
+                        entry.opened.session.id.clone(),
+                        entry.continue_on.after.as_secs() as u32,
+                    ));
+                }
                 // It was there before this client, whoever made it.
                 let opened = proto::Opened {
                     resumed: true,
@@ -211,6 +237,9 @@ impl Daemon {
                 // D7), before the session's own reply: a terminal asks it
                 // while it is plain.
                 state.show_questions(client, &opened.session.id);
+                if let Some((sid, secs)) = armed {
+                    tell_auto(&mut state, &sid, secs);
+                }
                 return Ok(opened);
             }
         }
@@ -1301,6 +1330,42 @@ mod tests {
         assert!(until_user(&mut client, "Continue."), "no auto continue");
         until_done(&mut client);
         assert!(client.quiet(700), "a countdown stood past its ceiling");
+    }
+
+    /// The wait cancelled by the last watcher's going fires for nobody; a
+    /// watcher's arrival arms a fresh one (AGL-164, D1).
+    #[test]
+    fn a_wait_waits_for_a_watcher() {
+        let dir = TempDir::new();
+        // `after = 60`: no wait fires while the test runs, so the only Auto
+        // the new watcher can find is the one its arrival armed.
+        let (socket, project, mut client, id) = failing_turns(&dir, 60, 3);
+        proto::send(&mut client.out, &say(&id, "one")).unwrap();
+        until_done(&mut client);
+        assert_eq!(until_auto(&mut client), 60, "no countdown of the wait");
+        // The watcher goes; its going takes the armed wait away with it.
+        drop(client);
+        thread::sleep(Duration::from_millis(300));
+        // The new watcher finds none standing and is armed anew: the Auto it
+        // sees is told at its arrival, not a replay of the gone one.
+        let (mut again, _) = Client::new(&socket, proto::VERSION);
+        proto::send(&mut again.out, &open(&project, Some(id))).unwrap();
+        // The fresh wait's Auto rides ahead of the `Opened` word; both say
+        // their word before the test stops reading.
+        let mut resumed = false;
+        let mut armed = None;
+        while !(resumed && armed.is_some()) {
+            match again.next() {
+                Reply::Opened(opened) => resumed = opened.resumed,
+                Reply::Sent {
+                    sent: proto::Sent::Report(proto::Report::Auto(secs)),
+                    ..
+                } => armed = Some(secs),
+                _ => {}
+            }
+        }
+        assert!(resumed, "not reattached to the running session");
+        assert_eq!(armed, Some(60), "no fresh wait for the new watcher");
     }
 
     /// A turn the daemon's death cut says so when the session comes back
