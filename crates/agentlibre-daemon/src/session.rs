@@ -206,6 +206,21 @@ impl Daemon {
             };
             _loading = id.as_deref().map(|id| self.load_alone(id));
             let mut state = self.lock();
+            if let Some(id) = id.as_deref()
+                && let Some(entry) = state.sessions.get(id)
+            {
+                if entry.holders.is_empty() && !entry.busy {
+                    // Loaded, but nobody holds it and no turn runs: the run
+                    // is built again from the Function file as it is now
+                    // (AGL-167, D8), as an unload and a load would.
+                    self.drop_loaded(&mut state, id);
+                } else if open.function.is_some() {
+                    // Held or turning: its run stays as it is, and the
+                    // switch of `--function` waits for its clients to go
+                    // (AGL-167, D7).
+                    return Err(Error::SessionHeld { id: id.to_owned() });
+                }
+            }
             if let Some(entry) = id.as_ref().and_then(|id| state.sessions.get_mut(id)) {
                 if hold {
                     entry.holders.insert(client);
@@ -1456,5 +1471,113 @@ mod tests {
         // turn says `continue` by itself (the `Auto` rows below are its
         // countdown, its end and the row of the turn it takes).
         assert!(until_user(&mut again, "Continue."), "no auto continue");
+    }
+
+    /// A resume naming a Function (AGL-167, D2, D6-D8).
+    fn resume_with(project: &Path, id: &str, function: Option<&str>) -> Request {
+        Request::Open(proto::Open {
+            dir: project.to_string_lossy().into_owned(),
+            resume: Some(id.to_owned()),
+            function: function.map(str::to_owned),
+            ..proto::Open::default()
+        })
+    }
+
+    /// A daemon with a project of `fixture-minimal` and a session open in
+    /// it by `client`: the paths, the socket, the project, the client, the id.
+    fn one_session(dir: &TempDir) -> (Paths, PathBuf, PathBuf, Client, String) {
+        let (paths, socket) = daemon(dir);
+        let project = dir.0.join("project");
+        std::fs::create_dir_all(&project).unwrap();
+        std::fs::write(paths.config.join("settings.nix"), settings_file("")).unwrap();
+        let (mut client, _) = Client::new(&socket, proto::VERSION);
+        let Reply::Opened(opened) = client.ask(&open(&project, None)) else {
+            panic!("not opened")
+        };
+        (paths, socket, project, client, opened.session.id)
+    }
+
+    /// `--function` with `--resume` of a session a client holds is refused,
+    /// naming it; the run there is left as it was (AGL-167, D7).
+    #[test]
+    fn a_held_session_is_not_switched() {
+        let dir = TempDir::new();
+        let (paths, socket, project, _holder, id) = one_session(&dir);
+        let (mut other, _) = Client::new(&socket, proto::VERSION);
+        let Reply::Refused { error } = other.ask(&resume_with(&project, &id, Some("fixture-high"))) else {
+            panic!("not refused")
+        };
+        assert!(error.contains(&id), "{error}");
+        let text = std::fs::read_to_string(paths.sessions().join(format!("{id}.jsonl"))).unwrap();
+        assert!(!text.contains(r#""type":"function""#));
+        // A plain resume of the held session attaches, under its Function.
+        let Reply::Opened(opened) = other.ask(&resume_with(&project, &id, None)) else {
+            panic!("not attached")
+        };
+        assert_eq!(opened.function, "fixture-minimal");
+    }
+
+    /// A session loaded that nobody holds is built again at a resume, so
+    /// `--function` switches it, and the switch stays for the next plain
+    /// resume (AGL-167, D2, D6, D8).
+    #[test]
+    fn an_unheld_session_is_switched_for_good() {
+        let dir = TempDir::new();
+        let (paths, socket, project, client, id) = one_session(&dir);
+        drop(client);
+        thread::sleep(Duration::from_millis(300));
+        let (mut again, _) = Client::new(&socket, proto::VERSION);
+        let Reply::Opened(opened) = again.ask(&resume_with(&project, &id, Some("fixture-high"))) else {
+            panic!("not reopened")
+        };
+        assert!(opened.resumed);
+        assert_eq!(opened.function, "fixture-high");
+        let text = std::fs::read_to_string(paths.sessions().join(format!("{id}.jsonl"))).unwrap();
+        assert_eq!(text.matches(r#""type":"function""#).count(), 1, "{text}");
+        drop(again);
+        thread::sleep(Duration::from_millis(300));
+        let (mut third, _) = Client::new(&socket, proto::VERSION);
+        let Reply::Opened(opened) = third.ask(&resume_with(&project, &id, None)) else {
+            panic!("not reopened")
+        };
+        assert_eq!(opened.function, "fixture-high");
+    }
+
+    /// A resume loads the Function file as it is now, not the header's
+    /// snapshot: the file gone, the session continues loose and says so
+    /// (AGL-167, D1, D3).
+    #[test]
+    fn a_resume_reads_the_function_file_not_the_snapshot() {
+        let dir = TempDir::new();
+        let (paths, socket) = daemon(&dir);
+        let project = dir.0.join("project");
+        std::fs::create_dir_all(&project).unwrap();
+        std::fs::create_dir_all(paths.functions()).unwrap();
+        let mine = paths.functions().join("mine.nix");
+        std::fs::write(
+            &mine,
+            r#"{ agl, ... }: { policy = agl.policies.minimal; model = agl.models."qwen3.8-27b-iq4_xs"; }"#,
+        )
+        .unwrap();
+        std::fs::write(
+            paths.config.join("settings.nix"),
+            settings_file("").replace("fixture-minimal", "mine"),
+        )
+        .unwrap();
+        let (mut client, _) = Client::new(&socket, proto::VERSION);
+        let Reply::Opened(opened) = client.ask(&open(&project, None)) else {
+            panic!("not opened")
+        };
+        let id = opened.session.id;
+        drop(client);
+        thread::sleep(Duration::from_millis(300));
+        std::fs::remove_file(&mine).unwrap();
+        let (mut again, _) = Client::new(&socket, proto::VERSION);
+        let Reply::Opened(opened) = again.ask(&resume_with(&project, &id, None)) else {
+            panic!("not reopened")
+        };
+        assert!(opened.resumed);
+        let text = std::fs::read_to_string(paths.sessions().join(format!("{id}.jsonl"))).unwrap();
+        assert!(text.contains("continuing loose"), "{text}");
     }
 }

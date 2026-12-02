@@ -21,6 +21,9 @@ pub enum Error {
     Running { path: PathBuf },
     /// No session of that id is open in the daemon.
     NoSession { id: String },
+    /// `--resume <id> --function <name>` of a session a client holds or
+    /// whose turn runs (AGL-167, D7).
+    SessionHeld { id: String },
     /// `transcribe` for a session that is not open in the daemon
     /// (AGL-076, D15; AGL-136, D1).
     NoTranscriber { id: String },
@@ -43,6 +46,7 @@ impl Error {
             Self::NoRuntime => tr!(lang, m::DAEMON_NO_RUNTIME).to_string(),
             Self::Running { path } => tr!(lang, RUNNING, path = path.display()),
             Self::NoSession { id } => tr!(lang, NO_SESSION, id = id),
+            Self::SessionHeld { id } => tr!(lang, SESSION_HELD, id = id),
             Self::NoTranscriber { id } => tr!(lang, NO_TRANSCRIBER, id = id),
             Self::BadAudio => tr!(lang, BAD_AUDIO).to_string(),
             Self::NoDraft => tr!(lang, NO_DRAFT).to_string(),
@@ -61,6 +65,12 @@ const RUNNING: Msg = Msg {
 const NO_SESSION: Msg = Msg {
     en: "no session {id} is open in the daemon",
     uk: "сесія {id} не відкрита в демоні",
+};
+
+/// `Error::SessionHeld`.
+const SESSION_HELD: Msg = Msg {
+    en: "session {id} is open in another client or runs a turn: close its clients (/quit) first, then resume it with `--function`",
+    uk: "сесія {id} відкрита в іншому клієнті або виконує хід: спершу закрий її клієнти (/quit), потім відкрий з `--function`",
 };
 
 /// `Error::NoTranscriber`.
