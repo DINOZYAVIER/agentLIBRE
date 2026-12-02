@@ -209,15 +209,17 @@ impl Daemon {
             if let Some(id) = id.as_deref()
                 && let Some(entry) = state.sessions.get(id)
             {
-                if entry.holders.is_empty() && !entry.busy {
-                    // Loaded, but nobody holds it and no turn runs: the run
-                    // is built again from the Function file as it is now
-                    // (AGL-167, D8), as an unload and a load would.
+                if entry.holders.is_empty() && entry.subscribers.is_empty() && !entry.busy {
+                    // Loaded, but no client holds or follows it and no turn
+                    // runs: the run is built again from the Function file as
+                    // it is now (AGL-167, D8), as an unload and a load would.
+                    // A follower counts: a message's load (`load`) leaves
+                    // one, and its turn may not have begun yet.
                     self.drop_loaded(&mut state, id);
                 } else if open.function.is_some() {
-                    // Held or turning: its run stays as it is, and the
-                    // switch of `--function` waits for its clients to go
-                    // (AGL-167, D7).
+                    // A client attached or a turn running: its run stays as
+                    // it is, and the switch of `--function` waits for its
+                    // clients to go (AGL-167, D7).
                     return Err(Error::SessionHeld { id: id.to_owned() });
                 }
             }
