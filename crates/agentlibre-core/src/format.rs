@@ -54,8 +54,10 @@ pub struct Think {
     pub empty: String,
     /// What a prompt ends in when a step without thinking takes no block at
     /// all: Gemma 4 goes on after a tool response with no new turn, and an
-    /// empty block there makes it reason in the open (AGL-050).
-    pub no_block_after: Option<String>,
+    /// empty block there makes it reason in the open (AGL-050); nor does
+    /// its model turn take one, as Google's template has it without
+    /// thinking (AGL-059, D2).
+    pub no_block_after: Vec<String>,
     /// The mark a model ends its reasoning with when it reasons in the open in
     /// a step without thinking, as Gemma 4 does: what comes before it is not
     /// for the human, and the step's text is known only at its end (AGL-050).
@@ -160,7 +162,12 @@ impl Format {
                     Some(empty) => empty,
                     None => format!("{open}{close}"),
                 };
-                let no_block_after = think.string("no_block_after")?;
+                let no_block_after = match think.strings("no_block_after")? {
+                    Some(ends) if ends.iter().any(String::is_empty) => {
+                        return Err(template_error(&think, "no_block_after", TemplateProblem::Empty));
+                    }
+                    ends => ends.unwrap_or_default(),
+                };
                 let stray_close = match think.string("stray_close")? {
                     Some(mark) if mark.is_empty() => {
                         return Err(template_error(&think, "stray_close", TemplateProblem::Empty));
@@ -281,7 +288,7 @@ impl Format {
         }
         if think {
             prompt.push_str(open);
-        } else if !no_block_after.as_ref().is_some_and(|end| prompt.ends_with(end.as_str())) {
+        } else if !no_block_after.iter().any(|end| prompt.ends_with(end.as_str())) {
             prompt.push_str(empty);
         }
         prompt
@@ -438,7 +445,7 @@ pub mod tests {
                 "open": "<|channel>thought\n",
                 "close": "\n<channel|>",
                 "empty": "<|channel>thought\n<channel|>",
-                "no_block_after": "<tool_response|>",
+                "no_block_after": ["<tool_response|>", "<|turn>model\n"],
                 "stray_close": "<channel|>",
             },
             "call": {
@@ -532,10 +539,12 @@ pub mod tests {
         let open = "<|turn>model\n<|channel>thought\n";
         let empty = "<|turn>model\n<|channel>thought\n<channel|>";
         // The template opens thinking after a tool response, or fills an
-        // empty block without thinking; the first step has neither.
+        // empty block without thinking; the first step has neither. Without
+        // thinking the model turn takes no block, as Google's template
+        // writes it (AGL-059, D2).
         for rendered in [base, open, empty] {
             assert_eq!(format.start_step(rendered.into(), true), open);
-            assert_eq!(format.start_step(rendered.into(), false), empty);
+            assert_eq!(format.start_step(rendered.into(), false), base);
         }
         // After a tool response the model goes on: thinking opens there, and
         // no thinking takes no block.
@@ -556,7 +565,7 @@ pub mod tests {
                 open: "<think>\n".into(),
                 close: "\n</think>\n\n".into(),
                 empty: "<think>\n\n</think>\n\n".into(),
-                no_block_after: None,
+                no_block_after: Vec::new(),
                 stray_close: Some("</think>".into()),
             })
         );
