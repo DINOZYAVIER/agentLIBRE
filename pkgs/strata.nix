@@ -84,6 +84,24 @@ stdenv.mkDerivation {
 
   ninjaFlags = [ "strata" ];
 
+  # The picture readers (AGL-161), from the checkout's `tools/vision/`:
+  # the CPU one (plain ggml + llama.cpp's mtmd) and the card's one
+  # (ggml-hip, gfx1100). nixpkgs' ROCm builds what the host's clang
+  # cannot: its C++ headers. They ship in `bin/` and beside the engine,
+  # where Strata's `vision_reader.py` looks for a package's readers.
+  postInstall = ''
+    cmake -S $NIX_BUILD_TOP/source/tools/vision -B vision-cpu \
+      -DCMAKE_BUILD_TYPE=Release -DLLAMA_DIR=${llamaCpp} -DSTRATA_PORTABLE=ON
+    cmake --build vision-cpu --target strata-vision -j $NIX_BUILD_CORES
+    cmake -S $NIX_BUILD_TOP/source/tools/vision -B vision-hip \
+      -DCMAKE_BUILD_TYPE=Release -DLLAMA_DIR=${llamaCpp} -DSTRATA_PORTABLE=ON \
+      -DSTRATA_VISION_HIP=ON -DSTRATA_VISION_HIP_ARCHS=gfx1100 \
+      -DCMAKE_HIP_COMPILER=${rocmPackages.clr.hipClangPath}/clang++
+    cmake --build vision-hip --target strata-vision -j $NIX_BUILD_CORES
+    cp vision-cpu/bin/strata-vision vision-hip/bin/strata-vision-hip $out/bin/
+    ln -s $out/bin/strata-vision $out/bin/strata-vision-hip $out/share/strata/engine/
+  '';
+
   # The CPU kernels (the experts held in RAM, computed during decode) for
   # this machine's CPU, as Strata's own setup.py builds them (AGL-089, D19):
   # nixpkgs' cc-wrapper drops -march=native otherwise, and decode is 18 %
