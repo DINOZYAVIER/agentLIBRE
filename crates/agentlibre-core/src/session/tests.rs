@@ -884,6 +884,29 @@ fn a_name_is_a_line_of_the_file_and_the_last_one_counts() {
 }
 
 #[test]
+fn a_switch_of_function_is_a_line_of_the_file_and_the_last_one_counts() {
+    // AGL-167, D6.
+    let dir = TempDir::new();
+    let project = Path::new("/w/project");
+    let mut session = Session::create(&dir.0, "made-with", project).unwrap();
+    session.append(Event::User("go on".into())).unwrap();
+    session.switch_function("first").unwrap();
+    session.switch_function("second").unwrap();
+    assert_eq!(session.function, "second");
+    let reopened = Session::open(&dir.0, &session.id).unwrap();
+    assert_eq!(reopened.function, "second");
+    // The line is no event: the history is what it was.
+    assert_eq!(reopened.events, session.events);
+    let text = fs::read_to_string(session.file_path()).unwrap();
+    assert_eq!(text.matches(r#""type":"function""#).count(), 2);
+    // The header keeps the Function the session was made with.
+    assert!(text.lines().next().unwrap().contains(r#""function":"made-with""#));
+    // The session's own Function again writes nothing.
+    session.switch_function("second").unwrap();
+    assert_eq!(fs::read_to_string(session.file_path()).unwrap(), text);
+}
+
+#[test]
 fn the_list_shows_the_name_in_place_of_the_first_line() {
     // AGL-062, D3.
     let dir = TempDir::new();

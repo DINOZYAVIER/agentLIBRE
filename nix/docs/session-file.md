@@ -11,8 +11,18 @@ migration in the reader.
 
 | Field | Meaning |
 | --- | --- |
-| `function`, `workspace` | the Function file, the workspace the session ran in |
-| `run` | version 2 only, when recorded: `schema` (1), `source` (`path`, and `sha256` of the file when it has one), `value` — the Function's evaluated value, so a resume rebuilds the Function in memory without the file |
+| `function`, `workspace` | the Function the session was made with, the workspace it runs in |
+| `run` | version 2 only, when recorded: `schema` (1), `source` (`path`, and `sha256` of the file when it has one), `value` — the Function's evaluated value: a record of what the session was made with; a resume loads the Function's file as it is then |
+
+## Lines about the session
+
+Not events: they never reach the history. Each has `schema` (1); the last one of
+a `type` counts.
+
+| `type` | Fields |
+| --- | --- |
+| `name` | `name`: the name the human gave the session |
+| `function` | `name`: the Function the session goes on under, from a resume with `--function`; over the header's `function` |
 
 ## The conversation
 

@@ -314,14 +314,17 @@ pub struct Session {
     /// The name the human gave it, the last `name` line of the file
     /// (AGL-062, D4).
     pub name: Option<String>,
+    /// The Function the session runs on: the last `function` line of the
+    /// file, else the header's (AGL-167, D6).
     pub function: String,
     pub workspace: PathBuf,
     pub events: Vec<Event>,
     /// The `transition` lines of the file, in its order (AGL-066): the
     /// phases' times of the steps.
     pub transitions: Vec<TransitionLine>,
-    /// The `run` snapshot of the header (AGL-063, D4); `None` in the v1
-    /// files and in the sessions that do not record it.
+    /// The `run` snapshot of the header (AGL-063, D4), a record of what the
+    /// session was made with: a resume does not run on it (AGL-167, D1,
+    /// D4); `None` in the v1 files and in the sessions that do not record it.
     pub run: Option<Json>,
     /// The plane of the session (AGL-077, D10); `None` for a session in no
     /// plane.
@@ -354,9 +357,9 @@ impl Session {
     }
 
     /// Starts a session that records the `run` snapshot of the evaluated
-    /// Function in its header (AGL-063, D4): a resume runs on the
-    /// configuration the session was made with, the Function file not
-    /// needed.
+    /// Function in its header (AGL-063, D4): a record of the configuration
+    /// the session was made with; a resume loads the Function file as it is
+    /// then (AGL-167, D1, D4).
     pub fn create_run(
         dir: &Path,
         function: &str,
@@ -538,6 +541,23 @@ impl Session {
         Ok(())
     }
 
+    /// The session goes on under the Function `name` (AGL-167, D2, D6): a
+    /// line at the end of the file, and the last one counts over the
+    /// header's at the next resume. The session's own Function is no change.
+    pub fn switch_function(&mut self, name: &str) -> Result<(), Error> {
+        if self.function == name {
+            return Ok(());
+        }
+        self.write_line(&json!({
+            "type": "function",
+            "schema": 1,
+            "name": name,
+            "time": utc_now(),
+        }))?;
+        self.function = name.into();
+        Ok(())
+    }
+
     /// Opens the session whose id is or starts with `id` (D107). A call
     /// left without a result gets one (D108).
     pub fn open(dir: &Path, id: &str) -> Result<Session, Error> {
@@ -583,6 +603,7 @@ impl Session {
         else {
             return Err(bad(0, "the header needs function and workspace"));
         };
+        let mut function = function.to_owned();
         let mut events = Vec::new();
         let mut transitions = Vec::new();
         let mut prompt_inputs = BTreeMap::new();
@@ -618,6 +639,14 @@ impl Session {
                     name = json["name"].as_str().map(str::to_owned).or(name);
                     continue;
                 }
+                // A resume that named another Function (AGL-167, D6): the
+                // last one counts over the header's; no event either.
+                Some("function") => {
+                    if let Some(named) = json["name"].as_str() {
+                        function = named.to_owned();
+                    }
+                    continue;
+                }
                 Some("prompt_input") => {
                     if let (Some(kind), Some(text)) = (json["kind"].as_str(), json["text"].as_str())
                     {
@@ -647,7 +676,7 @@ impl Session {
         let mut session = Session {
             id: path.file_stem().unwrap().to_string_lossy().into_owned(),
             name,
-            function: function.into(),
+            function,
             workspace: workspace.into(),
             events,
             transitions,
