@@ -31,6 +31,9 @@ pub enum Error {
     /// A step of the first preparation of a Strata model failed: the pack,
     /// the MTP head (AGL-089, D9, D13); its output is in `log`.
     Prepare { step: String, log: PathBuf },
+    /// The picture projector of the Function is not there: the model reads
+    /// text only until it is (AGL-161).
+    ProjectorMissing { mmproj: PathBuf },
 }
 
 impl Error {
@@ -40,6 +43,9 @@ impl Error {
             Self::NotInstalled { variant } => tr!(lang, NOT_INSTALLED, variant = variant),
             Self::Prepare { step, log } => {
                 tr!(lang, PREPARE, step = step, log = log.display())
+            }
+            Self::ProjectorMissing { mmproj } => {
+                tr!(lang, PROJECTOR, mmproj = mmproj.display())
             }
         }
     }
@@ -55,6 +61,12 @@ const NOT_INSTALLED: Msg = Msg {
 const PREPARE: Msg = Msg {
     en: "the preparation of the Strata model failed at {step}; its output is in {log}",
     uk: "підготовка моделі Strata не вдалася на кроці «{step}»; її вивід у {log}",
+};
+
+/// `Error::ProjectorMissing`.
+const PROJECTOR: Msg = Msg {
+    en: "the picture projector {mmproj} of the Strata model is not there: run `agl` once to download it, or drop `mmproj` from the Function",
+    uk: "проєктор зображень {mmproj} моделі Strata відсутній: запусти `agl` один раз, щоб завантажити, або прибери `mmproj` з Function",
 };
 
 /// The package of `variant`, from `AGENTLIBRE_STRATA`.
@@ -251,9 +263,23 @@ fn replace(part: &Path, done: &Path) -> Result<(), error::Error> {
 /// data: the engine of the package, its arguments with the paths agl fills
 /// (the pack, the first shard, the MTP head, the expert profile, the
 /// context), the environment with the hipBLASLt tuning of the package's
-/// hipBLASLt; its path.
+/// hipBLASLt; its path. A `mmproj` of the Function makes sight (AGL-161):
+/// the file the weights folders resolved it to — a missing one is an
+/// error, not a quiet text-only start — and the config gains the
+/// `"vision"` section and the engine's `--vision`.
 pub fn write_config(settings: &ServerFile, data: &Data, package: &Path) -> Result<PathBuf, error::Error> {
-    let config = config(settings, data, package);
+    let projector = settings
+        .mmproj
+        .as_deref()
+        .map(|name| {
+            let path = PathBuf::from(name);
+            if !path.is_file() {
+                return Err(error::Error::from(Error::ProjectorMissing { mmproj: path }));
+            }
+            Ok(path)
+        })
+        .transpose()?;
+    let config = config(settings, data, package, projector.as_deref());
     let variant = settings.strata.as_deref().unwrap_or_default();
     let path = data.dir.join(format!("config-{variant}.json"));
     let mut text = serde_json::to_string_pretty(&config).expect("a JSON value serializes");
@@ -265,7 +291,7 @@ pub fn write_config(settings: &ServerFile, data: &Data, package: &Path) -> Resul
     Ok(path)
 }
 
-fn config(settings: &ServerFile, data: &Data, package: &Path) -> Value {
+fn config(settings: &ServerFile, data: &Data, package: &Path, projector: Option<&Path>) -> Value {
     let (name, shard) = name_and_first_shard(settings);
     let share = package.join("share/strata");
     let text = |path: PathBuf| path.to_string_lossy().into_owned();
@@ -284,13 +310,31 @@ fn config(settings: &ServerFile, data: &Data, package: &Path) -> Value {
         args.push(context.to_string());
     }
     args.extend(settings.args.clone().unwrap_or_default());
+    let mut vision = None;
+    if let Some(mmproj) = projector {
+        // The card's reader with the CPU one to fall back on, both of the
+        // package (AGL-161, D2); a picture becomes at most `max_tokens` of
+        // the context, the Function's `image_max_tokens` (D4).
+        args.push("--vision".to_owned());
+        let mut section = json!({
+            "exe": text(package.join("bin/strata-vision-hip")),
+            "cpu_exe": text(package.join("bin/strata-vision")),
+            "mmproj": mmproj.to_string_lossy(),
+            "model": shard,
+            "gpu": true,
+        });
+        if let Some(tokens) = settings.image_max_tokens {
+            section["max_tokens"] = tokens.into();
+        }
+        vision = Some(section);
+    }
     let mut env = settings.env.clone().unwrap_or_default();
     let tuning = share.join("hipblaslt-tuning.txt");
     if tuning.exists() {
         env.entry("STRATA_HIPBLASLT_TUNING".to_owned())
             .or_insert_with(|| text(tuning));
     }
-    json!({
+    let mut config = json!({
         "exe": text(package.join("bin/strata")),
         "cwd": text(data.dir.clone()),
         "tokenizer": text(data.pack.join("tokenizer")),
@@ -305,7 +349,11 @@ fn config(settings: &ServerFile, data: &Data, package: &Path) -> Value {
         "log": text(data.dir.join("engine.log")),
         "args": args,
         "env": env,
-    })
+    });
+    if let Some(section) = vision {
+        config["vision"] = section;
+    }
+    config
 }
 
 #[cfg(test)]
@@ -393,8 +441,58 @@ mod tests {
         fs::write(package.join("share/strata/hipblaslt-tuning.txt"), "").unwrap();
         let mut settings = settings();
         settings.env = Some([("STRATA_HIPBLASLT_TUNING".to_owned(), "/t.txt".to_owned())].into());
-        let config = config(&settings, &Data::of(&dir.0, "tc"), &package);
+        let config = config(&settings, &Data::of(&dir.0, "tc"), &package, None);
         assert_eq!(config["env"]["STRATA_HIPBLASLT_TUNING"], "/t.txt");
+    }
+
+    /// A `mmproj` makes the `"vision"` section with the package's two
+    /// readers, the card's first, and the engine's `--vision`; the
+    /// Function's `image_max_tokens` is its `max_tokens` (AGL-161, D2, D4).
+    #[test]
+    fn a_projector_makes_the_vision_section() {
+        let dir = TempDir::new();
+        let package = dir.0.join("pkg");
+        fs::create_dir_all(package.join("share/strata")).unwrap();
+        let data = Data::of(&dir.0.join("models"), "tc");
+        fs::create_dir_all(&data.dir).unwrap();
+        let mmproj = dir.0.join("mmproj-tc.gguf");
+        fs::write(&mmproj, "").unwrap();
+        let mut settings = settings();
+        settings.mmproj = Some(mmproj.to_string_lossy().into_owned());
+        settings.image_max_tokens = Some(2048);
+        let path = write_config(&settings, &data, &package).unwrap();
+        let config: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+        let p = |path: PathBuf| Value::String(path.to_string_lossy().into_owned());
+        assert_eq!(
+            config["vision"],
+            json!({
+                "exe": p(package.join("bin/strata-vision-hip")),
+                "cpu_exe": p(package.join("bin/strata-vision")),
+                "mmproj": p(mmproj),
+                "model": "/m/tc-00001-of-00002.gguf",
+                "gpu": true,
+                "max_tokens": 2048,
+            })
+        );
+        assert_eq!(config["args"].as_array().unwrap().last().unwrap(), "--vision");
+        // Without a projector there is neither.
+        let plain = super::config(&ServerFile { mmproj: None, ..settings }, &data, &package, None);
+        assert!(plain.get("vision").is_none());
+        assert!(!plain["args"].as_array().unwrap().iter().any(|a| a == "--vision"));
+    }
+
+    /// A projector the Function names and the disk does not have is an
+    /// error, not a start that cannot see (AGL-161).
+    #[test]
+    fn a_missing_projector_is_an_error() {
+        let dir = TempDir::new();
+        let package = dir.0.join("pkg");
+        let data = Data::of(&dir.0.join("models"), "tc");
+        let mut settings = settings();
+        let mmproj = dir.0.join("absent.gguf");
+        settings.mmproj = Some(mmproj.to_string_lossy().into_owned());
+        let error = write_config(&settings, &data, &package).unwrap_err();
+        assert!(matches!(error, error::Error::Strata(Error::ProjectorMissing { mmproj: ref m }) if *m == mmproj));
     }
 
     #[test]
