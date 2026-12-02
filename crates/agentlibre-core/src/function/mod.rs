@@ -92,14 +92,13 @@ const MODEL_KEYS: &[&str] = &[
 ];
 
 /// The keys of the `llama` kind's server in `model` (AGL-033, D1);
-/// `context` and `args` are both kinds'.
+/// `context` and `args` are both kinds', and so are the picture projector
+/// `mmproj` and `image_max_tokens` (AGL-161).
 const LLAMA_MODEL_KEYS: &[&str] = &[
     "weights",
     "spec_type",
     "draft",
-    "mmproj",
     "mmproj_offload",
-    "image_max_tokens",
 ];
 
 /// The keys of the `strata` kind's server in `model` (AGL-089, D5): the

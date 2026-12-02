@@ -1053,6 +1053,26 @@ fn the_loose_function_keeps_the_tools_and_the_budgets() {
 
 
 #[test]
+fn a_strata_model_may_have_a_projector() {
+    // AGL-161, D7: `mmproj`, its source and `image_max_tokens` are both
+    // kinds'; `mmproj_offload` stays the llama kind's.
+    let model = |body: &str| function_on(&plain(""), &format!(r#"{{ format = agl.formats."qwen3.8"; {body} }}"#));
+    let sha = "b".repeat(64);
+    const STRATA: &str = r#"kind = "strata"; strata = "rdna3"; name = "tc"; gguf = [ "tc-1.gguf" ];"#;
+    let function = model(&format!(
+        r#"{STRATA} mmproj = "p.gguf"; image_max_tokens = 2048; source.mmproj = {{ url = "https://x/p"; sha256 = "{sha}"; size = 9; }};"#
+    ))
+    .unwrap();
+    assert_eq!(function.model.mmproj.as_deref(), Some("p.gguf"));
+    assert_eq!(function.model.image_max_tokens, Some(2048));
+    assert_eq!(function.sources[0].name, "p.gguf");
+    assert_eq!(
+        problem_of(model(&format!("{STRATA} mmproj = \"p.gguf\"; mmproj_offload = false;"))),
+        ("model.mmproj_offload".into(), FunctionProblem::ServerKeyOfOtherKind("mmproj_offload".into()))
+    );
+}
+
+#[test]
 fn a_strata_model_has_a_source_for_each_shard() {
     // AGL-089, D4: `source.gguf`, one source a shard, in their order.
     let model = |body: &str| function_on(&plain(""), &format!(r#"{{ format = agl.formats."qwen3.8"; {body} }}"#));
