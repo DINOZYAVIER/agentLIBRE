@@ -218,6 +218,7 @@ pub fn event(event: Event) -> wire::Event {
         Event::End(reason) => wire::Event::End(match reason {
             crate::session::EndReason::Eof => wire::EndReason::Eof,
             crate::session::EndReason::Eio => wire::EndReason::Eio,
+            crate::session::EndReason::Hup => wire::EndReason::Hup,
         }),
         Event::Memory { name, kind, text } => wire::Event::Memory {
             name,

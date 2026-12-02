@@ -380,6 +380,8 @@ pub fn cursor_at(row: usize, column: usize) -> String {
 /// The original terminal settings, kept for [`restore`].
 static ORIGINAL: Mutex<Option<libc::termios>> = Mutex::new(None);
 static RESIZED: AtomicBool = AtomicBool::new(false);
+/// Whether SIGHUP came (AGL-154, D6): the terminal dying the common way.
+static HUPPED: AtomicBool = AtomicBool::new(false);
 
 /// What switching to the interactive mode turns on: bracketed paste, the
 /// kitty keyboard protocol's "disambiguate" flag (D117).
@@ -404,6 +406,7 @@ pub fn enable_raw() -> io::Result<()> {
     }
     *ORIGINAL.lock().unwrap_or_else(|e| e.into_inner()) = Some(original);
     install_resize_handler();
+    install_hup_handler();
     let mut out = io::stdout();
     out.write_all(ENTER.as_bytes())?;
     out.flush()
@@ -474,9 +477,31 @@ fn install_resize_handler() {
     }
 }
 
+/// Catches SIGHUP (AGL-154, D6): the common way a terminal dies sends the
+/// signal before any read answers, and an uncaught one ends the REPL with
+/// nothing in its record. No `SA_RESTART`, so an interrupted read returns
+/// early and says so.
+fn install_hup_handler() {
+    extern "C" fn on_hup(_: libc::c_int) {
+        HUPPED.store(true, Ordering::SeqCst);
+    }
+    unsafe {
+        let mut action: libc::sigaction = std::mem::zeroed();
+        action.sa_sigaction = on_hup as *const () as libc::sighandler_t;
+        action.sa_flags = 0;
+        libc::sigemptyset(&mut action.sa_mask);
+        libc::sigaction(libc::SIGHUP, &action, std::ptr::null_mut());
+    }
+}
+
 /// Whether the window was resized since the last call.
 pub fn take_resized() -> bool {
     RESIZED.swap(false, Ordering::SeqCst)
+}
+
+/// Whether SIGHUP came since the last call (AGL-154, D6).
+pub fn take_hup() -> bool {
+    HUPPED.swap(false, Ordering::SeqCst)
 }
 
 /// Blocks SIGINT in the calling thread (and threads it spawns), so that

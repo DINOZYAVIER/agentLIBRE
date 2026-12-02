@@ -230,6 +230,7 @@ pub enum StopReason {
 pub enum EndReason {
     Eof,
     Eio,
+    Hup,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

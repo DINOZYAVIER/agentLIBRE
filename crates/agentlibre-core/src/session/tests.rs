@@ -130,7 +130,11 @@ fn the_end_of_a_lost_terminal_round_trips() {
     // AGL-154, D2: an `end` with its reason is a line of its own kind and
     // reads back like the others; a session ending so opens again as any.
     let dir = TempDir::new();
-    let events = [Event::End(EndReason::Eof), Event::End(EndReason::Eio)];
+    let events = [
+        Event::End(EndReason::Eof),
+        Event::End(EndReason::Eio),
+        Event::End(EndReason::Hup),
+    ];
     let mut session = Session::create(&dir.0, "coder", Path::new("/w")).unwrap();
     for event in &events {
         session.append(event.clone()).unwrap();

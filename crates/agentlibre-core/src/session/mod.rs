@@ -76,15 +76,19 @@ pub enum EndReason {
     Eof,
     /// A read of stdin failed (an `EIO`): the terminal is gone.
     Eio,
+    /// SIGHUP, the common way a terminal dies (AGL-154, D6): it is caught so
+    /// the record says this instead of nothing at all.
+    Hup,
 }
 
 impl EndReason {
-    const ALL: [EndReason; 2] = [EndReason::Eof, EndReason::Eio];
+    const ALL: [EndReason; 3] = [EndReason::Eof, EndReason::Eio, EndReason::Hup];
 
     pub fn name(self) -> &'static str {
         match self {
             EndReason::Eof => "eof",
             EndReason::Eio => "eio",
+            EndReason::Hup => "hup",
         }
     }
 }

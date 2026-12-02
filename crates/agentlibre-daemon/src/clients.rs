@@ -241,6 +241,7 @@ impl Daemon {
                 let reason = match reason {
                     proto::EndReason::Eof => agentlibre_core::session::EndReason::Eof,
                     proto::EndReason::Eio => agentlibre_core::session::EndReason::Eio,
+                    proto::EndReason::Hup => agentlibre_core::session::EndReason::Hup,
                 };
                 let events = vec![agentlibre_core::session::Event::End(reason)];
                 self.plain(client, &session, Command::Append(events), lang)

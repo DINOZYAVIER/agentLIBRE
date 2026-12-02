@@ -1069,6 +1069,19 @@ fn voice_sender(control: Arc<Control>, dock: Arc<Dock>) -> Sender {
     })
 }
 
+/// The reason of a read that answered the death of the terminal (AGL-154, D1, D6):
+/// SIGHUP, if it lands within a breath of the answer, names the death — the
+/// signal is the cause, the read only its echo.
+fn hup_then(reason: EndReason) -> EndReason {
+    for _ in 0..20 {
+        if term::take_hup() {
+            return EndReason::Hup;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    reason
+}
+
 fn input_loop(input: Input, done: Arc<AtomicBool>) {
     // Auto-send: the dictation's thread queues through the same pieces
     // Enter uses, minus the command reading — a transcript is speech
@@ -1083,6 +1096,12 @@ fn input_loop(input: Input, done: Arc<AtomicBool>) {
         if term::take_resized() {
             input.dock.resize(term::size());
         }
+        if term::take_hup() {
+            // D6 (AGL-154): SIGHUP is the terminal dying the common way, and
+            // it ends the REPL on D1's road, with a reason of its own.
+            input.lost(EndReason::Hup);
+            return;
+        }
         let keys = match term::read_input(&mut buffer, 100) {
             Ok(None) => {
                 if parser.waiting() {
@@ -1092,11 +1111,11 @@ fn input_loop(input: Input, done: Arc<AtomicBool>) {
                 }
             }
             Ok(Some(0)) => {
-                input.lost(EndReason::Eof);
+                input.lost(hup_then(EndReason::Eof));
                 return;
             }
             Err(_) => {
-                input.lost(EndReason::Eio);
+                input.lost(hup_then(EndReason::Eio));
                 return;
             }
             Ok(Some(n)) => parser.feed(&buffer[..n]),
@@ -1964,6 +1983,7 @@ pub fn run(setup: Setup) -> Result<End, Error> {
         let reason = match reason {
             EndReason::Eof => "eof",
             EndReason::Eio => "eio",
+            EndReason::Hup => "hup",
         };
         // The write may itself meet the dead terminal: say it and let
         // it fail, do not panic on the goodbye.
@@ -3139,6 +3159,10 @@ mod tests {
         f.input.lost(EndReason::Eof);
         assert!(!f.inner().requests.quit());
         assert!(f.inner().requests.contains(&Request::Lost(EndReason::Eof)));
+        // D6 (AGL-154): SIGHUP, the common way a terminal dies, is the same
+        // road with its own reason.
+        f.input.lost(EndReason::Hup);
+        assert!(f.inner().requests.contains(&Request::Lost(EndReason::Hup)));
     }
 
     #[test]
