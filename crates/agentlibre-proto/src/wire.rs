@@ -22,6 +22,10 @@ pub enum Sent {
     /// of the `Reply` is empty and these pieces carry the card — the
     /// notifier is the one that knows the language (AGL-146, D2).
     Flow(FlowNotice),
+    /// A card of the daemon's about the session of the `Reply` (AGL-168,
+    /// D2): its text, in the language of the client it is sent to. The
+    /// notifier shows it; a surface of a turn has the line in the record.
+    Notice(String),
 }
 
 /// One card of a flow (AGL-146): the plane and its flow, where the step

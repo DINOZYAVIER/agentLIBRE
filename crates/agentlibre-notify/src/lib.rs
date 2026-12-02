@@ -512,6 +512,22 @@ impl Notifier {
                     ..card
                 });
             }
+            // A card of the daemon's about a session (AGL-168, D2): one of
+            // its own, titled by the session, replacing none.
+            Reply::Sent { session, sent: Sent::Notice(text) } if !session.is_empty() => {
+                let title = self
+                    .followed
+                    .get(&session)
+                    .and_then(|followed| followed.name.clone())
+                    .unwrap_or_else(|| session.clone());
+                desk.notify(&Card {
+                    replaces: 0,
+                    summary: title,
+                    body: text,
+                    actions: Vec::new(),
+                    critical: false,
+                });
+            }
             // A line before a session is made has no session.
             Reply::Sent { session, .. } if session.is_empty() => {}
             Reply::Sent { session, sent } => {
@@ -1172,6 +1188,25 @@ mod tests {
         assert!(notifier.followed.is_empty());
         assert_eq!(desk.closed, [1]);
     }
+    /// The daemon's card about a session (AGL-168, D2): a card of its own,
+    /// titled by the session, replacing none of its turn's.
+    #[test]
+    fn a_daemons_notice_is_a_card_of_its_own() {
+        let mut desk = Fake::default();
+        let mut agl = Asked::default();
+        let mut notifier = Notifier::new(PathBuf::from("/sessions"), LANG, None);
+        let notice = || Reply::Sent {
+            session: "s1".into(),
+            sent: Sent::Notice("read again".into()),
+        };
+        notifier.reply(notice(), &mut desk, &mut agl);
+        notifier.reply(notice(), &mut desk, &mut agl);
+        assert_eq!(desk.shown.len(), 2);
+        let card = &desk.shown[0];
+        assert_eq!((card.summary.as_str(), card.body.as_str(), card.replaces), ("s1", "read again", 0));
+        assert!(!card.critical);
+    }
+
     /// A flow's card of its own (AGL-146, D1): no session stands behind it,
     /// its title is the plane, and `broken` insists (D3).
     fn card(flow: &str, state: &str, text: Option<&str>, critical: bool) -> Reply {

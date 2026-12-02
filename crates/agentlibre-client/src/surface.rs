@@ -31,6 +31,9 @@ pub fn give(sent: proto::Sent, surface: &mut dyn Surface) {
         // A flow's card belongs to the desktop notifier (AGL-146, D1); a
         // surface of a turn has no place for what no turn said.
         proto::Sent::Flow(_) => {}
+        // The daemon's card is the notifier's too (AGL-168, D2); the
+        // surface draws the same words as a line of the record.
+        proto::Sent::Notice(_) => {}
     }
 }
 
