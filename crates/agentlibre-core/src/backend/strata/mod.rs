@@ -34,6 +34,10 @@ const DEFAULT_CONTEXT: usize = 32768;
 /// The estimate of the characters of one token, Qwen-class (AGL-030, D2):
 /// the tokens of `text` are `ceil(chars / 3.5)`.
 const CHAR_DENOM: f64 = 3.5;
+/// The string that stands for a picture in the messages of a step until the
+/// body is built (AGL-161): Strata has no marker of its own, it takes
+/// `image_url` parts, so the backend names one and cuts the text at it.
+const MEDIA_MARKER: &str = "<__agl_media__>";
 
 pub struct Strata {
     http: Http,
@@ -76,6 +80,18 @@ impl Backend for Strata {
         let url = format!("{}/health", self.http.url);
         let response = self.http.agent.get(&url).call().ok()?;
         Some(response.status().as_u16())
+    }
+
+    /// The backend's marker when the server reads pictures: `/health` says
+    /// `"images": true` for an engine started with a `"vision"` section
+    /// (AGL-161); none otherwise.
+    fn media_marker(&self) -> Result<String, Error> {
+        let reply = self.http.json("/health", None)?;
+        if reply["images"].as_bool().unwrap_or(false) {
+            Ok(MEDIA_MARKER.to_owned())
+        } else {
+            Err(BackendError::NoMultimodal.into())
+        }
     }
 
     fn render(&self, prompt: &Prompt) -> Result<String, Error> {
@@ -227,7 +243,7 @@ fn estimate_tokens(text: &str) -> usize {
 fn structured_body(prompt: &Prompt, request: &Request) -> Json {
     let mut body = json!({
         "model": MODEL,
-        "messages": messages_json(prompt),
+        "messages": with_pictures(messages_json(prompt), request.media),
         "stream": true,
         "stream_options": {"include_usage": true},
         "parallel_tool_calls": false,
@@ -240,6 +256,41 @@ fn structured_body(prompt: &Prompt, request: &Request) -> Json {
         body["reasoning_effort"] = effort.into();
     }
     body
+}
+
+/// The messages with each marker of a user message or a tool result cut
+/// out for an `image_url` part of the next of `media`, in order (AGL-161):
+/// the text around it stays as `text` parts. Strata finds the format in
+/// the bytes, so the `data:` URL names none. A message without a marker
+/// keeps its plain content.
+fn with_pictures(mut messages: Vec<Json>, media: &[String]) -> Vec<Json> {
+    let mut next = media.iter();
+    for message in &mut messages {
+        if !matches!(message["role"].as_str(), Some("user" | "tool")) {
+            continue;
+        }
+        let Some(text) = message["content"].as_str().filter(|t| t.contains(MEDIA_MARKER)) else {
+            continue;
+        };
+        let mut parts = Vec::new();
+        let mut pieces = text.split(MEDIA_MARKER).peekable();
+        while let Some(piece) = pieces.next() {
+            if !piece.is_empty() {
+                parts.push(json!({"type": "text", "text": piece}));
+            }
+            if pieces.peek().is_some() {
+                match next.next() {
+                    Some(data) => parts.push(json!({
+                        "type": "image_url",
+                        "image_url": {"url": format!("data:application/octet-stream;base64,{data}")},
+                    })),
+                    None => parts.push(json!({"type": "text", "text": MEDIA_MARKER})),
+                }
+            }
+        }
+        message["content"] = parts.into();
+    }
+    messages
 }
 
 /// The structured prompt in the Anthropic dialect, for the server's token
@@ -814,6 +865,50 @@ mod tests {
             ..off
         };
         assert!(structured_body(&unset, &request).get("reasoning_effort").is_none());
+    }
+
+    /// A marker of a user message or a tool result becomes an `image_url`
+    /// part of the next medium, the text around it `text` parts; other
+    /// messages keep their plain content (AGL-161).
+    #[test]
+    fn a_marker_becomes_an_image_part_of_the_next_medium() {
+        let messages = vec![
+            json!({"role": "system", "content": "s"}),
+            json!({"role": "user", "content": format!("look {MEDIA_MARKER} and {MEDIA_MARKER}")}),
+            json!({"role": "assistant", "content": "ok"}),
+            json!({"role": "tool", "tool_call_id": "c1", "content": MEDIA_MARKER}),
+            json!({"role": "user", "content": "plain"}),
+        ];
+        let media = ["QQ==".to_owned(), "Qg==".to_owned(), "Qw==".to_owned()];
+        let out = with_pictures(messages, &media);
+        let url = |data: &str| format!("data:application/octet-stream;base64,{data}");
+        assert_eq!(out[0]["content"], "s");
+        assert_eq!(
+            out[1]["content"],
+            json!([
+                {"type": "text", "text": "look "},
+                {"type": "image_url", "image_url": {"url": url("QQ==")}},
+                {"type": "text", "text": " and "},
+                {"type": "image_url", "image_url": {"url": url("Qg==")}},
+            ])
+        );
+        assert_eq!(out[2]["content"], "ok");
+        assert_eq!(out[3]["content"], json!([{"type": "image_url", "image_url": {"url": url("Qw==")}}]));
+        assert_eq!(out[3]["tool_call_id"], "c1");
+        assert_eq!(out[4]["content"], "plain");
+    }
+
+    /// The marker is the backend's when `/health` says the server reads
+    /// pictures, and there is none when it does not (AGL-161).
+    #[test]
+    fn the_marker_follows_the_images_of_the_health() {
+        let seeing = Strata::new(&one_reply(200, r#"{"status":"ok","images":true}"#));
+        assert_eq!(seeing.media_marker().unwrap(), MEDIA_MARKER);
+        let blind = Strata::new(&one_reply(200, r#"{"status":"ok","images":false}"#));
+        assert!(matches!(
+            blind.media_marker(),
+            Err(Error::Backend(BackendError::NoMultimodal))
+        ));
     }
 
     /// A server that answers one request with `status` and `body`.
