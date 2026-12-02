@@ -162,12 +162,6 @@ pub mod m {
         uk: "Див. `agl --help`.",
     };
 
-    /// `Error::FunctionWithResume`.
-    pub const FUNCTION_WITH_RESUME: Msg = Msg {
-        en: "`--function` cannot go with `--resume`: the session keeps its Function",
-        uk: "`--function` не можна разом із `--resume`: сесія має свою Function",
-    };
-
     /// `Error::PlaneWithResume`.
     pub const PLANE_WITH_RESUME: Msg = Msg {
         en: "`--plane` cannot go with `--resume`: the session keeps its plane",

@@ -340,8 +340,8 @@ impl Run {
             .map(|id| Session::open(&sessions_dir, id))
             .transpose()?;
         // The plane of the run (AGL-077, D6): named at the start; a resumed
-        // session keeps the plane its header records (D13), as it keeps its
-        // Function (D106), and goes on in none when the plane is gone.
+        // session keeps the plane its header records (D13), and goes on in
+        // none when the plane is gone.
         if plane_name.is_some() && session.is_some() {
             return Err(Error::PlaneWithResume);
         }
@@ -384,17 +384,13 @@ impl Run {
             .map(PathBuf::as_path)
             .chain([workspace_functions.as_path(), user_functions.as_path()])
             .collect();
-        // A resumed session keeps its Function (D106).
+        // A resumed session goes on under the Function it runs on, as its
+        // file is now; `--function` switches it to another (AGL-167, D1, D2).
         let resumed = session.as_ref().map(|s| s.function.as_str());
-        // The Function of a resumed session is the `run` snapshot of its
-        // header (AGL-063, D4): the session runs on the configuration it was
-        // made with, the Function file not needed. Without the snapshot (the
-        // v1 files), the name lookup of today; a Function that is not found
-        // continues loose.
+        let named = cli_function.or(resumed);
         let mut function = opened_function(
             session.as_ref(),
-            resumed,
-            cli_function,
+            named,
             &layered,
             user,
             &function_dirs,
@@ -403,11 +399,13 @@ impl Run {
             lang,
         )?;
         // The model the session was made with (AGL-063, D5): the snapshot's,
-        // to compare with the model that runs; `None` without the snapshot.
+        // a record only (AGL-167, D4), to compare with the model that runs;
+        // `None` without the snapshot.
         let session_model = session
             .as_ref()
             .and_then(|s| s.run.as_ref())
-            .and_then(|_| model_name(&function.model));
+            .and_then(|run| Function::from_snapshot(run).ok())
+            .and_then(|recorded| model_name(&recorded.model));
         // A missing key of `search` names the file that has one, the plane's
         // first.
         let models = wsl::own_models(paths.models())?;
@@ -420,8 +418,7 @@ impl Run {
             project,
             &function.model,
             &function.sources,
-            resumed,
-            cli_function,
+            named,
             &asker,
             one_request,
             &models,
@@ -526,6 +523,11 @@ impl Run {
                 plane_file.as_ref().map(PlaneFile::of_session).as_ref(),
             )?,
         };
+        // A `--function` resume switches the session for good: the file
+        // says so, and the next resume loads that Function (AGL-167, D6).
+        if resumed && cli_function.is_some() {
+            session.switch_function(&settings.function)?;
+        }
         // AGL-103, D2-D3: what the opening said of the session enters its
         // record in the order it was said.
         for line in opened_lines {
@@ -897,16 +899,15 @@ impl Run {
 }
 
 /// What the model is told of its environment and of this agl (AGL-048).
-/// The run's Function (AGL-121, D24): the `run` snapshot of a resumed
-/// session (AGL-063, D4) — the session runs on the configuration it was
-/// made with, the Function file not needed; without the snapshot (the v1
-/// files), the name lookup of today; a Function that is not found
-/// continues loose, with a notice.
+/// The run's Function (AGL-121, D24), loaded by name through its tiers
+/// as its file is now — a resumed session's too: the header's `run`
+/// snapshot is a record, not what the run runs on (AGL-167, D1, D4). A
+/// resumed session's Function that is not found continues loose, with a
+/// notice (AGL-063, D4; AGL-167, D3).
 #[allow(clippy::too_many_arguments)]
 fn opened_function(
     session: Option<&Session>,
-    resumed: Option<&str>,
-    cli_function: Option<&str>,
+    named: Option<&str>,
     layered: &settings::ProjectFile,
     user: &UserFile,
     function_dirs: &[&Path],
@@ -914,34 +915,24 @@ fn opened_function(
     opened_lines: &mut Vec<String>,
     lang: Lang,
 ) -> Result<Function, Error> {
-    match session.and_then(|s| s.run.clone()) {
-        Some(snapshot) => Function::from_snapshot(&snapshot),
-        None => {
-            // The Function's name (D58, D59, AGL-015); the Function loads
-            // before the settings, because its `[server]` table is the
-            // model side of the settings when the file declares it
-            // (AGL-033, D1, D3).
-            let name = function_name(
-                resumed.or(cli_function),
-                layered.function.as_deref(),
-                user.function.as_deref(),
-            );
-            // The Function's tiers (AGL-028, D3): the workspace store's
-            // `functions/` directory, then the user's, then the built-ins.
-            match Function::load(function_dirs, &name) {
-                Ok(function) => Ok(function),
-                Err(Error::Function(crate::function::error::Error::NotFound { .. })) if session.is_some() => {
-                    // The Function the session was made with is gone: it
-                    // continues loose (AGL-063, D4), with a notice.
-                    let session = session.expect("a resumed session");
-                    let line = tr!(lang, m::LOOSE_CONTINUE, function = &session.function);
-                    say(&line);
-                    opened_lines.push(line);
-                    Ok(Function::loose(&session.loose_tools(), session.last_budgets))
-                }
-                Err(error) => Err(error),
-            }
+    // The Function's name (D58, D59, AGL-015); the Function loads before
+    // the settings, because its `[server]` table is the model side of the
+    // settings when the file declares it (AGL-033, D1, D3).
+    let name = function_name(named, layered.function.as_deref(), user.function.as_deref());
+    // The Function's tiers (AGL-028, D3): the workspace store's
+    // `functions/` directory, then the user's, then the built-ins.
+    match Function::load(function_dirs, &name) {
+        Ok(function) => Ok(function),
+        Err(Error::Function(crate::function::error::Error::NotFound { .. })) if session.is_some() => {
+            // The Function is gone: the session continues loose (AGL-063,
+            // D4; AGL-167, D3), with a notice.
+            let session = session.expect("a resumed session");
+            let line = tr!(lang, m::LOOSE_CONTINUE, function = &name);
+            say(&line);
+            opened_lines.push(line);
+            Ok(Function::loose(&session.loose_tools(), session.last_budgets))
         }
+        Err(error) => Err(error),
     }
 }
 
@@ -960,8 +951,7 @@ fn opened_settings(
     project: &Workspace,
     model: &ServerFile,
     sources: &[crate::download::FileSource],
-    resumed: Option<&str>,
-    cli_function: Option<&str>,
+    named: Option<&str>,
     asker: &Asker,
     one_request: bool,
     models: &Path,
@@ -976,7 +966,7 @@ fn opened_settings(
         user,
         user_path,
         (&settings_path, layered),
-        resumed.or(cli_function),
+        named,
         model,
     )?;
     let missing = match &asker.line {

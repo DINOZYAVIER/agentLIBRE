@@ -20,7 +20,6 @@ impl Error {
 
     fn text(&self, lang: Lang) -> String {
         match self {
-            Error::FunctionWithResume => tr!(lang, m::FUNCTION_WITH_RESUME).to_string(),
             Error::PlaneWithResume => tr!(lang, m::PLANE_WITH_RESUME).to_string(),
             Error::Common(error) => error.message(lang),
             Error::Forge(error) => error.message(lang),

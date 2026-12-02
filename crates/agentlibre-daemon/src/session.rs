@@ -188,9 +188,6 @@ impl Daemon {
             }
             .into())
         })?;
-        if open.resume.is_some() && open.function.is_some() {
-            return Err(Error::Core(CoreError::FunctionWithResume));
-        }
         // A running session is attached to (D12); one that is not is loaded
         // once, whoever asks for it meanwhile (AGL-125, D1).
         let mut _loading = None;

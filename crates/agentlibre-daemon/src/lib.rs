@@ -22,7 +22,6 @@ use agentlibre_core::backend::strata::Strata;
 use agentlibre_core::backend::{Backend, Message as ChatMessage, Prompt};
 use agentlibre_common::reasoning::ReasoningLevel;
 use agentlibre_core::engine::{Consent, Engine, Others, rebind_url, remove_record, systemctl, unit_active, unit_main_pid, unit_name};
-use agentlibre_core::error::Error as CoreError;
 use agentlibre_forge::forge;
 use agentlibre_core::function::Function;
 use agentlibre_core::grammar::{Expr, Grammar};

@@ -27,7 +27,7 @@ use std::io::{self, Write};
 use std::process::ExitCode;
 
 use cli::args::Command;
-use error::{CoreError, Error};
+use error::Error;
 use function::Function;
 use agentlibre_common::i18n::{Lang, m};
 use agentlibre_common::tr;
@@ -443,9 +443,6 @@ fn run(
         return Ok(ExitCode::SUCCESS);
     }
     auto_init(&project, *lang)?;
-    if args.resume.is_some() && args.function.is_some() {
-        return Err(CoreError::FunctionWithResume.into());
-    }
     // The engine agl launched is the daemon's now, stopped when no plane
     // uses it (AGL-076, D16); the sessions are the repl crate's (AGL-131, D4).
     agentlibre_repl::run(agentlibre_repl::Options {

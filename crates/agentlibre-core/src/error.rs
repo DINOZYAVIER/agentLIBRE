@@ -6,8 +6,6 @@ pub enum Error {
     /// A file that cannot be read or written, a name, a stopped generation,
     /// a helper program: agentlibre-common's (AGL-121, D78).
     Common(agentlibre_common::error::Error),
-    /// `--function` with `--resume`: the session names its Function (D106).
-    FunctionWithResume,
     /// `--plane` with `--resume`: the session keeps its plane (AGL-077).
     PlaneWithResume,
     /// The forge: its git, its markers and stores, its artifacts and their
@@ -215,9 +213,9 @@ impl From<crate::strata::Error> for Error {
 
 impl Error {
     /// Whether the error is in the command line rather than the setup:
-    /// the core's two, raised where a session opens (AGL-121, D76).
+    /// the core's one, raised where a session opens (AGL-121, D76).
     pub fn is_usage(&self) -> bool {
-        matches!(self, Error::FunctionWithResume | Error::PlaneWithResume)
+        matches!(self, Error::PlaneWithResume)
     }
 
     /// Process exit status for this error.
