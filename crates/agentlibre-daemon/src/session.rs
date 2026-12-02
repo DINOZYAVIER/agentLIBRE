@@ -435,6 +435,12 @@ impl Daemon {
             .plane_of(id)
             .map(|plane| (plane.file.dir.clone(), plane.file.name.clone()));
         let plane_name = plane.as_ref().map(|(_, name)| name.clone());
+        let Some(clock) = state.sessions.get(id).map(|entry| entry.clock.clone()) else {
+            return id.to_owned();
+        };
+        // AGL-168, D1: a prompt read in full because another session's
+        // step came between, told after what the item itself tells.
+        let reread = evict::read(&mut state.watch, id, &clock, &item);
         let Some(entry) = state.sessions.get_mut(id) else {
             return id.to_owned();
         };
@@ -559,6 +565,9 @@ impl Daemon {
             && let Some(to) = state.clients.get(&client)
         {
             write(&to.out, &Reply::Entered { session: id.to_owned() });
+        }
+        if let Some(reread) = &reread {
+            evict::tell(&mut state, reread);
         }
         // A turn of the run ended: its flows look again at what they wait
         // for (D18) — a review's verdict asks through the next poke — and

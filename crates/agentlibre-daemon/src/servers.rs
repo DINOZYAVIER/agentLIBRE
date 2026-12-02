@@ -139,6 +139,8 @@ impl Daemon {
         if let Some(dir) = state.plane_of(id).map(|plane| plane.file.dir.clone()) {
             state.follow(&dir, id, false);
         }
+        // Its pairs of the engine's reads go with it (AGL-168, D3).
+        evict::forget(&mut state.watch, id);
         // Its commands dropped, the run's thread ends.
         let Some(entry) = state.sessions.remove(id) else { return };
         // A wake whose session died before its turn ended gives its gate

@@ -42,6 +42,7 @@ use servers::{Clock, SWEEP_POLL};
 
 mod clients;
 mod error;
+mod evict;
 mod flow;
 mod look;
 mod servers;
@@ -172,6 +173,9 @@ struct State {
     /// The servers an idle stop watches (AGL-120, D2), by url: a server
     /// stops after its `idle` without a turn, any turn's end rewinding it.
     clocks: HashMap<String, Clock>,
+    /// The engines' reads of the sessions' prompts (AGL-168): who pushed
+    /// whom out, and which pairs were told.
+    watch: evict::Watch,
 }
 
 impl State {
