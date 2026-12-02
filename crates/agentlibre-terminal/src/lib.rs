@@ -142,6 +142,40 @@ fn tmux_stands() -> bool {
         .is_ok_and(|status| status.success())
 }
 
+/// The pane of the standing session that is dead, by its id (AGL-154, D5):
+/// `remain-on-exit` keeps such a pane for reading its last screen, and a
+/// launch that attaches to it gets no prompt at all. `None` when nothing of
+/// the session is dead, and when tmux does not answer.
+fn dead_pane() -> Option<String> {
+    let out = std::process::Command::new("tmux")
+        .args(["display-message", "-p", "-t", TMUX_SESSION, "#{pane_dead} #{pane_id}"])
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    dead_pane_of(&String::from_utf8_lossy(&out.stdout))
+}
+
+/// The pane's id inside tmux's answer, when its pane is dead (the pure half
+/// of [`dead_pane`], testable without a server).
+fn dead_pane_of(answer: &str) -> Option<String> {
+    let (dead, id) = answer.trim().split_once(' ')?;
+    (dead == "1").then(|| id.to_owned())
+}
+
+/// The tmux arguments that take a dead pane back (AGL-154, D5): the new
+/// program in its place, with the same rule to stay for reading when it dies.
+fn pane_respawn(pane: &str, program: &std::ffi::OsStr, raw: &[OsString]) -> Vec<String> {
+    vec![
+        "respawn-pane".to_owned(),
+        "-k".to_owned(),
+        "-t".to_owned(),
+        pane.to_owned(),
+        pane_command(program, raw),
+    ]
+}
+
 /// Whether this launch says what it wants of a session (AGL-149, D4): a
 /// session to resume, a Function, a plane, a reasoning level. Such a
 /// launch runs in a window of its own rather than joining the REPL that
@@ -348,6 +382,30 @@ fn run(
                         source: std::os::unix::process::CommandExt::exec(&mut attach),
                     });
                 }
+            } else if let Some(pane) = dead_pane() {
+                // D5 (AGL-154): the standing session's pane shows a dead
+                // `agl`'s goodbye and takes no program; this launch takes
+                // the pane back rather than attaching to a dead screen.
+                let respawned = std::process::Command::new("tmux")
+                    .args(pane_respawn(&pane, &program, &raw))
+                    .stdout(std::process::Stdio::null())
+                    .stderr(std::process::Stdio::null())
+                    .status()
+                    .is_ok_and(|status| status.success());
+                if respawned {
+                    // The rule to stay for reading rides the new pane too;
+                    // a session that had it keeps it, one that did not gains it.
+                    let _ = std::process::Command::new("tmux")
+                        .args(["set-option", "-t", TMUX_SESSION, "remain-on-exit", "on"])
+                        .stdout(std::process::Stdio::null())
+                        .stderr(std::process::Stdio::null())
+                        .status();
+                    let mut attach = std::process::Command::new("tmux");
+                    attach.args(tmux_attach());
+                    return Err(Error::TmuxSpawn {
+                        source: std::os::unix::process::CommandExt::exec(&mut attach),
+                    });
+                }
             } else {
                 let _ = writeln!(
                     io::stderr(),
@@ -540,6 +598,30 @@ mod tests {
                 "set-option",
                 "remain-on-exit-format",
                 "",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_dead_pane_is_named_and_taken_back() {
+        // AGL-154, D5: tmux answers `<dead> <id>` of the pane, and a dead
+        // one is named by its id; the respawn puts the program in its place.
+        assert_eq!(dead_pane_of("1 %12\n"), Some("%12".to_owned()));
+        assert_eq!(dead_pane_of("0 %12\n"), None);
+        assert_eq!(dead_pane_of(""), None);
+        assert_eq!(dead_pane_of("1"), None);
+        let raw: Vec<OsString> = ["--resume", "last"]
+            .iter()
+            .map(OsString::from)
+            .collect();
+        assert_eq!(
+            pane_respawn("%12", "agl".as_ref(), &raw),
+            [
+                "respawn-pane",
+                "-k",
+                "-t",
+                "%12",
+                "'agl' '--resume' 'last'; rc=$?; if [ $rc -eq 0 ]; then tmux kill-pane; elif read -r _; then tmux kill-pane; fi; exit $rc",
             ]
         );
     }
