@@ -98,9 +98,10 @@ struct State {
     context_used: Option<usize>,
     /// The voice input, in the separator row (AGL-016).
     voice: Option<VoiceLabel>,
-    /// The live dictation draft (AGL-122): text that grows in place
-    /// while the human speaks, in dim rows above the dock.
-    draft: Option<String>,
+    /// The live dictation (AGL-122; AGL-169, D6): text that grows in place
+    /// while the human speaks, above the dock: the confirmed words and the
+    /// tail that may still change.
+    draft: Option<(String, String)>,
     /// The decoding speed of the current generation (AGL-012).
     speed: Option<f64>,
     /// The reading of the prompt going on (AGL-046, D19).
@@ -213,9 +214,10 @@ impl Dock {
         }
     }
 
-    /// Shows the dictation draft (AGL-122) in dim rows above the dock,
-    /// replacing it whole; `None` removes the block.
-    pub fn set_draft(&self, draft: Option<String>) {
+    /// Shows the live dictation (AGL-122; AGL-169, D6) above the dock, the
+    /// confirmed text plain and the tail dim, replacing it whole; `None`
+    /// removes the block.
+    pub fn set_draft(&self, draft: Option<(String, String)>) {
         let mut state = self.lock();
         if state.draft != draft {
             state.draft = draft;
@@ -537,13 +539,23 @@ impl State {
         let columns = self.columns;
         let mut rows = Vec::new();
         rows.extend(self.live.iter().cloned());
-        // The dictation draft (AGL-122): the last rows of the text
-        // spoken so far; what falls off the top stays in the buffer.
-        if let Some(text) = &self.draft {
-            let lines: Vec<String> =
-                text.lines().flat_map(|line| hard_wrap(line, self.columns)).collect();
+        // The live dictation (AGL-122; AGL-169, D6): the last rows of the
+        // text spoken so far, the confirmed plain, the tail dim; what falls
+        // off the top stays in the buffer.
+        if let Some((confirmed, tail)) = &self.draft {
+            let gap = if confirmed.is_empty() || tail.is_empty() { "" } else { " " };
+            let split = confirmed.chars().count() + gap.len();
+            let lines = hard_wrap(&format!("{confirmed}{gap}{tail}"), self.columns);
             let first = lines.len().saturating_sub(DRAFT_ROWS);
-            rows.extend(lines[first..].iter().map(|line| self.theme.paint(Role::Muted, line)));
+            let mut at: usize = lines[..first].iter().map(|line| line.chars().count()).sum();
+            for line in &lines[first..] {
+                let plain = split.saturating_sub(at).min(line.chars().count());
+                let cut = line.char_indices().nth(plain).map_or(line.len(), |(i, _)| i);
+                let (plain, dim) = line.split_at(cut);
+                let dim = if dim.is_empty() { String::new() } else { self.theme.paint(Role::Muted, dim) };
+                rows.push(format!("{plain}{dim}"));
+                at += line.chars().count();
+            }
         }
         rows.extend(self.inbox_rows());
         rows.push(self.separator());

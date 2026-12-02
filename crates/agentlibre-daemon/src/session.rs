@@ -311,21 +311,6 @@ impl Daemon {
         run.flows = flows.clone();
         let plane_name = plane.as_ref().map(|file| file.name.clone());
         let plane_dir = plane.as_ref().map(|file| file.dir.clone());
-        // The draft server of the dictation is the daemon's (AGL-127, D4):
-        // made here once, with the run's `PATH`.
-        let draft = run
-            .autostart
-            .project
-            .unit_key()
-            .and_then(|key| {
-                Draft::of(
-                    &run.autostart.whisper,
-                    &run.autostart.models,
-                    &key,
-                    run.autostart.path_var.clone(),
-                )
-            })
-            .map(Arc::new);
         let reply = proto::Opened {
             session: wire::view(&plane::SessionView::of(&run.session), plane_name.as_deref()),
             resumed,
@@ -334,7 +319,6 @@ impl Daemon {
             server_url: settings.server_url.clone(),
             context: run.context,
             reasoning: run.reasoning.map(|level| level.name().to_owned()),
-            drafts: draft.is_some(),
         };
         let voice = Arc::new(Voice::of(&run.autostart));
         let id = run.session.id.clone();
@@ -387,7 +371,6 @@ impl Daemon {
             past,
             observer,
             voice,
-            draft,
             engine,
             project_dir: project.dir.clone(),
             clock: clock_key.clone(),
@@ -651,7 +634,7 @@ mod tests {
         let project = dir.0.join("project");
         std::fs::create_dir_all(&project).unwrap();
         // A store of its own gives the project an origin, which names the
-        // unit of a draft server (AGL-122, D9).
+        // unit of its whisper server (AGL-015, D14).
         let (workspace, _) = agentlibre_forge::forge::resolve(
             &paths.data,
             &project,
@@ -680,54 +663,18 @@ mod tests {
         (client, project, opened)
     }
 
-    fn chunk(session: &str, draft: bool) -> Request {
+    fn chunk(session: &str, prompt: Option<&str>) -> Request {
         Request::Transcribe {
             session: session.into(),
             audio: proto::Attached {
                 number: 1,
                 kind: proto::MediaKind::Audio,
-                name: "chunk.wav".into(),
+                name: "voice.wav".into(),
                 ext: "wav".into(),
                 base64: proto::base64::encode(b"RIFF"),
             },
-            draft,
+            prompt: prompt.map(str::to_owned),
         }
-    }
-
-    #[test]
-    fn the_drafts_are_set_with_a_url_a_model_and_the_file() {
-        // AGL-127, D4: `Opened.drafts` is true only with `draft_url`,
-        // `draft_model` and the weights there.
-        let whisper = r#"whisper = { draft_url = "http://127.0.0.1:9"; draft_model = "draft.bin"; };"#;
-        let dir = TempDir::new();
-        let (_, _, opened) = opened_with(&dir, whisper, &["draft.bin"]);
-        assert!(opened.drafts, "url, model and file");
-        let dir = TempDir::new();
-        let (_, _, opened) = opened_with(&dir, whisper, &[]);
-        assert!(!opened.drafts, "no file");
-        let dir = TempDir::new();
-        let url = r#"whisper = { draft_url = "http://127.0.0.1:9"; };"#;
-        let (_, _, opened) = opened_with(&dir, url, &["draft.bin"]);
-        assert!(!opened.drafts, "no model");
-        let dir = TempDir::new();
-        let model = r#"whisper = { draft_model = "draft.bin"; };"#;
-        let (_, _, opened) = opened_with(&dir, model, &["draft.bin"]);
-        assert!(!opened.drafts, "no url");
-        let dir = TempDir::new();
-        let (_, _, opened) = opened_with(&dir, "", &[]);
-        assert!(!opened.drafts, "no whisper settings");
-    }
-
-    #[test]
-    fn a_draft_with_none_set_is_refused() {
-        // AGL-127, D4.
-        let dir = TempDir::new();
-        let (mut client, _project, opened) = opened_with(&dir, "", &[]);
-        assert!(!opened.drafts);
-        let Reply::Refused { error } = client.ask(&chunk(&opened.session.id, true)) else {
-            panic!("a draft was taken")
-        };
-        assert_eq!(error, "no draft server is set for this session's whisper");
     }
 
     #[test]
@@ -736,7 +683,7 @@ mod tests {
         // whisper stands in for one that is not loaded.
         let dir = TempDir::new();
         let (mut client, _project, _opened) = opened_with(&dir, "", &[]);
-        let Reply::Refused { error } = client.ask(&chunk("no-such-session", false)) else {
+        let Reply::Refused { error } = client.ask(&chunk("no-such-session", None)) else {
             panic!("a ghost session transcribed")
         };
         assert_eq!(
@@ -745,7 +692,9 @@ mod tests {
         );
     }
 
-    /// A whisper server that answers every `/inference` with `text`: its url.
+    /// A whisper server that answers every `/inference` with `text`, one
+    /// word timed from 0 to 0.5 s, and `prompted` after it when the request
+    /// carried a prompt: its url.
     fn whisper_server(text: String) -> String {
         use std::io::{BufRead, Read, Write};
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -778,7 +727,14 @@ mod tests {
                         if length > 0 && lines.read_exact(&mut body).is_err() {
                             return;
                         }
-                        let body = format!(r#"{{"text":"{text}"}}"#);
+                        let prompted = if String::from_utf8_lossy(&body).contains("name=\"prompt\"") {
+                            " prompted"
+                        } else {
+                            ""
+                        };
+                        let body = format!(
+                            r#"{{"text":"{text}{prompted}","segments":[{{"words":[{{"word":" {text}","start":0.0,"end":0.5}}]}}]}}"#
+                        );
                         let reply = format!(
                             "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
                             body.len()
@@ -796,17 +752,16 @@ mod tests {
     #[test]
     fn each_session_of_a_workspace_dictates_with_its_own_whisper() {
         // AGL-136, D1: two sessions open on one workspace under different
-        // `whisper` settings; each one's audio goes to its own transcriber
-        // and draft server, not to the other's.
+        // `whisper` settings; each one's audio goes to its own transcriber,
+        // not to the other's; its words and its prompt go through (AGL-169).
         let dir = TempDir::new();
         let whisper = |name: &str| {
             format!(
-                "whisper = {{ url = \"{}\"; model = \"w.bin\"; draft_url = \"{}\"; draft_model = \"draft.bin\"; }};",
+                "whisper = {{ url = \"{}\"; model = \"w.bin\"; }};",
                 whisper_server(name.into()),
-                whisper_server(format!("{name} draft")),
             )
         };
-        let (paths, socket, project) = daemon_with(&dir, &whisper("first"), &["draft.bin", "w.bin"]);
+        let (paths, socket, project) = daemon_with(&dir, &whisper("first"), &["w.bin"]);
         let (mut client, _) = Client::new(&socket, proto::VERSION);
         let Reply::Opened(one) = client.answer(&open(&project, None)) else {
             panic!("not opened")
@@ -818,14 +773,15 @@ mod tests {
         };
         assert_ne!(one.session.id, two.session.id);
         for (id, name) in [(&one.session.id, "first"), (&two.session.id, "second")] {
-            let Reply::Transcribed { text } = client.ask(&chunk(id, false)) else {
+            let Reply::Transcribed { text, words } = client.ask(&chunk(id, None)) else {
                 panic!("no transcription for {id}")
             };
             assert_eq!(text, name, "the whisper of the session's own");
-            let Reply::Transcribed { text } = client.ask(&chunk(id, true)) else {
-                panic!("no draft for {id}")
+            assert_eq!(words, [proto::Word { text: name.into(), start_ms: 0, end_ms: 500 }]);
+            let Reply::Transcribed { text, .. } = client.ask(&chunk(id, Some("before"))) else {
+                panic!("no transcription for {id}")
             };
-            assert_eq!(text, format!("{name} draft"), "the draft server of the session's own");
+            assert_eq!(text, format!("{name} prompted"), "the prompt goes to whisper");
         }
     }
 

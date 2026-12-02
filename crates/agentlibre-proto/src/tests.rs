@@ -83,18 +83,18 @@ fn every_request_round_trips_as_one_line() {
                 ext: "wav".into(),
                 base64: String::new(),
             },
-            draft: false,
+            prompt: None,
         },
         Request::Transcribe {
             session: "s2".into(),
             audio: Attached {
                 number: 1,
                 kind: MediaKind::Audio,
-                name: "chunk.wav".into(),
+                name: "voice.wav".into(),
                 ext: "wav".into(),
                 base64: String::new(),
             },
-            draft: true,
+            prompt: Some("what came before".into()),
         },
         Request::Answer {
             question: 3,
@@ -156,10 +156,14 @@ fn what_a_plane_sends_round_trips() {
         Reply::Refused { error: "no".into() },
         Reply::Ok,
         Reply::Opened(Opened::default()),
-        Reply::Opened(Opened {
-            drafts: true,
-            ..Opened::default()
-        }),
+        Reply::Transcribed { text: "hi".into(), words: Vec::new() },
+        Reply::Transcribed {
+            text: "hi there".into(),
+            words: vec![
+                Word { text: "hi".into(), start_ms: 0, end_ms: 320 },
+                Word { text: "there".into(), start_ms: 320, end_ms: 900 },
+            ],
+        },
         Reply::Past {
             sessions: vec![PastSession {
                 id: "s".into(),
@@ -331,9 +335,9 @@ fn a_past_with_no_times_and_nothing_being_written_is_as_it_was() {
 }
 
 #[test]
-fn a_draft_is_said_only_when_it_is_so() {
-    // AGL-127, D4: no `draft` and no `drafts` on the wire when false, so that
-    // what has no draft says what it said before.
+fn a_prompt_and_words_are_said_only_when_there_are_some() {
+    // AGL-169: a one-pass dictation says no `prompt`, a model's text no
+    // `words`; a line without them reads as none.
     let audio = Attached {
         number: 1,
         kind: MediaKind::Audio,
@@ -341,23 +345,11 @@ fn a_draft_is_said_only_when_it_is_so() {
         ext: "wav".into(),
         base64: String::new(),
     };
-    let transcribe = |draft| Request::Transcribe {
-        session: "s".into(),
-        audio: audio.clone(),
-        draft,
-    };
-    let (line, _) = round(&transcribe(false));
-    assert!(!line.contains("draft"), "{line}");
-    let (line, back) = round(&transcribe(true));
-    assert!(line.contains("\"draft\":true"), "{line}");
-    assert_eq!(back, transcribe(true));
-    let (line, _) = round(&Reply::Opened(Opened::default()));
-    assert!(!line.contains("draft"), "{line}");
-    let (line, back) = round(&Reply::Opened(Opened { drafts: true, ..Opened::default() }));
-    assert!(line.contains("\"drafts\":true"), "{line}");
-    assert!(matches!(back, Reply::Opened(Opened { drafts: true, .. })));
-    // A line with no `draft` reads as no draft.
-    let old = r#"{"request":"transcribe","session":"s","audio":{"number":1,"kind":"audio","name":"v.wav","ext":"wav","base64":""}}"#;
-    let read: Request = serde_json::from_str(old).unwrap();
-    assert!(matches!(read, Request::Transcribe { draft: false, .. }));
+    let (line, _) = round(&Request::Transcribe { session: "s".into(), audio, prompt: None });
+    assert!(!line.contains("prompt"), "{line}");
+    let (line, _) = round(&Reply::Transcribed { text: "t".into(), words: Vec::new() });
+    assert!(!line.contains("words"), "{line}");
+    let old = r#"{"reply":"transcribed","text":"t"}"#;
+    let read: Reply = serde_json::from_str(old).unwrap();
+    assert_eq!(read, Reply::Transcribed { text: "t".into(), words: Vec::new() });
 }

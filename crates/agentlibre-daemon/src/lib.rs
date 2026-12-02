@@ -34,7 +34,7 @@ use agentlibre_core::session::Session;
 use agentlibre_common::settings::{ContinueOn, ServerKind, Settings, UserFile};
 use agentlibre_core::stop::Stop;
 use agentlibre_common::tr;
-use agentlibre_core::whisper::{Draft, Voice};
+use agentlibre_core::whisper::{Heard, Voice};
 
 pub use error::Error;
 use servers::{Clock, SWEEP_POLL};
@@ -324,10 +324,6 @@ struct Entry {
     observer: Option<Observer>,
     /// The transcription of its run (D15).
     voice: Arc<Voice>,
-    /// The draft server of the live dictation, made once at `open` so that
-    /// what it heard is kept between the chunks (AGL-127, D4); none when
-    /// the whisper settings name none.
-    draft: Option<Arc<Draft>>,
     /// The engine its run launched, if it did (D16), and its record's store.
     engine: Arc<Mutex<Option<Engine>>>,
     project_dir: PathBuf,

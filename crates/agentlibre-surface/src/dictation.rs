@@ -1,19 +1,31 @@
-//! The dictation of a surface (AGL-016, AGL-122; AGL-127, D2, D4): what
-//! turns a recording into text and a chunk of it into a live draft, both by
-//! the daemon, and the folding of the draft's windows into one text.
+//! The dictation of a surface (AGL-016; AGL-127, D2, D4; AGL-169): what
+//! turns a recording into text by the daemon's whisper, and the live text
+//! that whisper hears while the human speaks, by LocalAgreement (AGL-169,
+//! D5): the unconfirmed stretch of the recording is heard again every few
+//! seconds, and the words two hearings in a row agree on are confirmed.
 
 use std::sync::mpsc::{self, Receiver, Sender as MpscSender};
 use std::sync::Arc;
 use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
 
 use agentlibre_common::i18n::Lang;
 use agentlibre_common::paths::Paths;
-use agentlibre_proto::{self as proto, Reply, Request};
+use agentlibre_proto::{self as proto, Reply, Request, Word};
 
 use crate::Error;
 use crate::daemon::connect;
+use crate::record::{self, Recording};
 
-/// What the REPL's voice input needs of whisper (AGL-016; AGL-127, D2): the
+/// What whisper heard in an audio: its text and the words with their times
+/// within it (AGL-169, D3); a model that hears gives no words.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Heard {
+    pub text: String,
+    pub words: Vec<Word>,
+}
+
+/// What the voice input needs of whisper (AGL-016; AGL-127, D2): the
 /// daemon's, over the socket.
 pub trait Dictation: Send + Sync {
     /// Whether whisper is set up for this project; the error says what is
@@ -21,106 +33,277 @@ pub trait Dictation: Send + Sync {
     fn ready(&self) -> Result<(), Error>;
     /// Brings the server up; returns when it answers (D6).
     fn warm_up(&self, say: &mut dyn FnMut(&str)) -> Result<(), Error>;
-    /// The text of a 16 kHz mono WAV, `prompt` the tail of the text
-    /// that came before it when the WAV is a piece of a longer speech
-    /// (AGL-122, D12).
+    /// What a 16 kHz mono WAV says, `prompt` the tail of the text heard
+    /// before it when it is the rest of a longer speech (AGL-169, D5).
     fn transcribe(
         &self,
         wav: &[u8],
         prompt: Option<&str>,
         say: &mut dyn FnMut(&str),
-    ) -> Result<String, Error>;
+    ) -> Result<Heard, Error>;
 }
 
-/// What turns a chunk into draft text; `RemoteDraft` asks the daemon's draft
-/// server, the tests fake it (AGL-122; AGL-127, D4).
-pub trait DraftEngine: Send + Sync {
-    fn transcribe(&self, wav: &[u8]) -> Result<String, Error>;
+/// How often the unconfirmed stretch is heard again, at the least
+/// (AGL-169, D5): a hearing costs whisper about two seconds on the CPU
+/// however short its audio.
+pub const HEAR_EVERY: Duration = Duration::from_millis(2500);
+
+/// The stretch heard again is cut at a confirmed word once it holds this
+/// much, so that a hearing stays within whisper's 30 s window (D5).
+const TRIM_MS: u64 = 15_000;
+
+/// How much silence before the voice a stretch keeps, so the first word
+/// is heard whole.
+const LEAD_MS: u64 = 300;
+
+/// How much of the confirmed text goes with a hearing as its prompt.
+const PROMPT_CHARS: usize = 200;
+
+/// A word as two hearings compare it: lowercase, bare of punctuation,
+/// which two hearings of the same syllable rarely agree on otherwise.
+fn norm(word: &str) -> String {
+    word.chars().filter(|c| c.is_alphanumeric()).flat_map(|c| c.to_lowercase()).collect()
 }
 
-/// The draft engine at work (AGL-122): one thread turns chunks into text
-/// one by one, so the lines keep their order; when the last sender of
-/// the recording drops, it stops.
-pub struct DraftWorker {
-    pub chunks: MpscSender<(Vec<u8>, u64)>,
-    pub texts: Receiver<(String, u64)>,
+/// The words of a text, joined.
+fn join(words: &[Word]) -> String {
+    words.iter().map(|word| word.text.as_str()).collect::<Vec<_>>().join(" ")
+}
+
+/// LocalAgreement-2 (whisper_streaming, Macháček et al. 2023; AGL-169, D5):
+/// the confirmed words, the start of the stretch still to be heard, and
+/// the words the last hearing gave past the confirmed. Times are
+/// milliseconds of the recording.
+#[derive(Debug, Default)]
+pub struct Live {
+    confirmed: Vec<Word>,
+    tail: Vec<Word>,
+    start: u64,
+}
+
+impl Live {
+    /// Where the stretch still to be heard starts.
+    pub fn start(&self) -> u64 {
+        self.start
+    }
+
+    /// The confirmed text and the tail that may still change (D6).
+    pub fn text(&self) -> (String, String) {
+        (join(&self.confirmed), join(&self.tail))
+    }
+
+    /// The last characters of the confirmed text: the prompt of the next
+    /// hearing.
+    pub fn prompt(&self) -> Option<String> {
+        let text = join(&self.confirmed);
+        let skip = text.chars().count().saturating_sub(PROMPT_CHARS);
+        let prompt: String = text.chars().skip(skip).collect();
+        (!prompt.is_empty()).then_some(prompt)
+    }
+
+    /// The words of a hearing of the stretch from `offset`, placed in the
+    /// recording; those over the confirmed already are left out: by their
+    /// time, and, on the seam, the run of up to five words that repeats
+    /// the confirmed end.
+    fn fresh(&self, offset: u64, words: &[Word]) -> Vec<Word> {
+        let last = self.confirmed.last().map_or(0, |word| word.end_ms as u64);
+        let mut fresh: Vec<Word> = words
+            .iter()
+            .map(|word| Word {
+                text: word.text.clone(),
+                start_ms: (offset + word.start_ms as u64) as u32,
+                end_ms: (offset + word.end_ms as u64) as u32,
+            })
+            .filter(|word| word.start_ms as u64 + 100 > last)
+            .collect();
+        if let Some(first) = fresh.first()
+            && (first.start_ms as u64) < last + 1000
+        {
+            let cap = self.confirmed.len().min(fresh.len()).min(5);
+            for n in (1..=cap).rev() {
+                let old = &self.confirmed[self.confirmed.len() - n..];
+                if old.iter().map(|w| norm(&w.text)).eq(fresh[..n].iter().map(|w| norm(&w.text))) {
+                    fresh.drain(..n);
+                    break;
+                }
+            }
+        }
+        fresh
+    }
+
+    /// A hearing of the stretch from `offset`, whose end is `now` in the
+    /// recording: the words it agrees on with the hearing before, from the
+    /// first, are confirmed; the rest is the tail. A stretch that holds
+    /// `TRIM_MS` is cut at the last confirmed word.
+    pub fn hear(&mut self, offset: u64, words: &[Word], now: u64) {
+        let fresh = self.fresh(offset, words);
+        let agreed = fresh
+            .iter()
+            .zip(&self.tail)
+            .take_while(|(new, old)| norm(&new.text) == norm(&old.text))
+            .count();
+        let mut fresh = fresh.into_iter();
+        self.confirmed.extend(fresh.by_ref().take(agreed));
+        self.tail = fresh.collect();
+        if now.saturating_sub(self.start) >= TRIM_MS
+            && let Some(last) = self.confirmed.last()
+        {
+            self.start = self.start.max(last.end_ms as u64);
+        }
+    }
+
+    /// The last hearing, at the end of the recording: all its words are
+    /// confirmed (D6).
+    pub fn close(&mut self, offset: u64, words: &[Word]) {
+        let fresh = self.fresh(offset, words);
+        self.confirmed.extend(fresh);
+        self.tail.clear();
+    }
+
+    /// The stretch starts at `to` at the latest: the silence before the
+    /// voice is not heard.
+    pub fn advance(&mut self, to: u64) {
+        self.start = self.start.max(to);
+    }
+
+    /// The stretch holds no voice up to `to`: it starts there; a tail
+    /// heard in silence was whisper's invention.
+    pub fn skip(&mut self, to: u64) {
+        self.advance(to);
+        self.tail.clear();
+    }
+}
+
+/// A hearing asked of the worker: the WAV of the stretch, where it starts
+/// and ends in the recording, and the prompt.
+struct Ask {
+    wav: Vec<u8>,
+    offset: u64,
+    end: u64,
+    prompt: Option<String>,
+}
+
+/// The live dictation of one recording (AGL-169, D5, D6): a thread asks
+/// whisper one hearing at a time; `tick`, called often, takes the answers
+/// and asks the next when it is due; `finish` hears the rest.
+pub struct LiveDictation {
+    dictation: Arc<dyn Dictation>,
+    live: Live,
+    asks: Option<MpscSender<Ask>>,
+    answers: Receiver<(Ask, Result<Heard, Error>)>,
+    /// A hearing is out.
+    busy: bool,
+    asked: Option<Instant>,
+    /// A hearing failed, or came without words: the live text cannot
+    /// answer for the recording, the whole is heard at the end (D6).
+    failed: bool,
     _thread: JoinHandle<()>,
 }
 
-impl DraftWorker {
-    pub fn start(draft: Arc<dyn DraftEngine>) -> DraftWorker {
-        let (ctx, crx) = mpsc::channel::<(Vec<u8>, u64)>();
-        let (tx, rx) = mpsc::channel::<(String, u64)>();
+impl LiveDictation {
+    /// Starts the worker; `warm` is the server being brought up, waited
+    /// for before the first hearing.
+    pub fn start(dictation: Arc<dyn Dictation>, warm: Option<JoinHandle<Result<(), Error>>>) -> LiveDictation {
+        let (asks, asked) = mpsc::channel::<Ask>();
+        let (tell, answers) = mpsc::channel();
+        let worker = dictation.clone();
         let thread = thread::spawn(move || {
-            while let Ok(mut chunk) = crx.recv() {
-                // The latest window when the engine falls behind the
-                // clock (D10): a stale window would lag the human's
-                // mouth, and the next one re-hears its tail anyway.
-                while let Ok(fresher) = crx.try_recv() {
-                    chunk = fresher;
-                }
-                // A chunk that failed or came out empty shows nothing:
-                // the final pass has the last word (D7).
-                if let Ok(text) = draft.transcribe(&chunk.0)
-                    && !text.is_empty()
-                    && tx.send((text, chunk.1)).is_err()
-                {
+            if let Some(warm) = warm {
+                let _ = warm.join();
+            }
+            for ask in asked.iter() {
+                let heard = worker.transcribe(&ask.wav, ask.prompt.as_deref(), &mut |_| {});
+                if tell.send((ask, heard)).is_err() {
                     break;
                 }
             }
         });
-        DraftWorker { chunks: ctx, texts: rx, _thread: thread }
-    }
-}
-
-/// The draft after one more window's text (AGL-122, D10): the windows
-/// overlap in audio, so their texts repeat the words on the seam — the
-/// longest run of words that ends the draft and begins the new text is
-/// spoken once. Words compare lowercase and bare of punctuation, which
-/// two hearings of the same syllable rarely agree on otherwise.
-pub fn merge_draft(text: &str, fresh: &str) -> String {
-    fn norm(word: &str) -> String {
-        word.chars()
-            .filter(|c| c.is_alphanumeric())
-            .flat_map(|c| c.to_lowercase())
-            .collect()
-    }
-    let old: Vec<&str> = text.split_whitespace().collect();
-    let new: Vec<&str> = fresh.split_whitespace().collect();
-    let cap = old.len().min(new.len()).min(8);
-    let mut shared = 0;
-    for n in (1..=cap).rev() {
-        if old[old.len() - n..].iter().map(|w| norm(w)).eq(new[..n].iter().map(|w| norm(w))) {
-            shared = n;
-            break;
+        LiveDictation {
+            dictation,
+            live: Live::default(),
+            asks: Some(asks),
+            answers,
+            busy: false,
+            asked: None,
+            failed: false,
+            _thread: thread,
         }
     }
-    let mut out = text.to_owned();
-    for word in &new[shared..] {
-        if !out.is_empty() {
-            out.push(' ');
+
+    /// A hearing's answer into the live text.
+    fn take(&mut self, ask: Ask, heard: Result<Heard, Error>) {
+        self.busy = false;
+        match heard {
+            Ok(heard) if heard.words.is_empty() && !heard.text.trim().is_empty() => self.failed = true,
+            Ok(heard) => self.live.hear(ask.offset, &heard.words, ask.end),
+            Err(_) => self.failed = true,
         }
-        out.push_str(word);
     }
-    out
-}
 
-/// What the live block says (AGL-122, D12): the confirmed pieces first,
-/// then the draft beyond the last of them; where confirmed and draft
-/// meet, the seam folds as between two windows.
-pub fn compose(confirmed: &str, drafts: &[(u64, String)], upto: u64) -> String {
-    let first = drafts.iter().position(|(end, _)| *end > upto).unwrap_or(drafts.len());
-    let mut tail = String::new();
-    for (_, text) in &drafts[first..] {
-        tail = merge_draft(&tail, text);
+    /// Takes the answers come and asks the next hearing when it is due;
+    /// the live text `(confirmed, tail)` when it changed.
+    pub fn tick(&mut self, recording: &mut dyn Recording) -> Option<(String, String)> {
+        let mut changed = false;
+        while let Ok((ask, heard)) = self.answers.try_recv() {
+            self.take(ask, heard);
+            changed = true;
+        }
+        let now = recording.pull()?;
+        let due = self.asked.is_none_or(|at| at.elapsed() >= HEAR_EVERY);
+        if self.busy || self.failed || !due {
+            return changed.then(|| self.live.text());
+        }
+        match recording.voiced_from(self.live.start()) {
+            None => {
+                if !self.live.text().1.is_empty() {
+                    changed = true;
+                }
+                self.live.skip(now);
+            }
+            Some(voice) => {
+                self.live.advance(voice.saturating_sub(LEAD_MS));
+                let offset = self.live.start();
+                let ask = Ask { wav: recording.audio_from(offset), offset, end: now, prompt: self.live.prompt() };
+                if let Some(asks) = &self.asks
+                    && asks.send(ask).is_ok()
+                {
+                    self.busy = true;
+                    self.asked = Some(Instant::now());
+                }
+            }
+        }
+        changed.then(|| self.live.text())
     }
-    if confirmed.is_empty() {
-        tail
-    } else {
-        merge_draft(confirmed, &tail)
+
+    /// The text of the recording whose whole is `wav`: the answer out
+    /// waited for, the rest heard once and confirmed (D6); `None` when a
+    /// hearing failed and the whole must be heard instead.
+    pub fn finish(mut self, wav: &[u8]) -> Option<String> {
+        self.asks = None;
+        if self.busy {
+            let (ask, heard) = self.answers.recv().ok()?;
+            self.take(ask, heard);
+        }
+        if self.failed {
+            return None;
+        }
+        let samples = record::samples_of(wav);
+        if let Some(voice) = record::first_voice(&samples, self.live.start()) {
+            self.live.advance(voice.saturating_sub(LEAD_MS));
+            let offset = self.live.start();
+            let from = ((offset * 16) as usize).min(samples.len());
+            let rest = record::wav16k(&samples[from..]);
+            let heard = self.dictation.transcribe(&rest, self.live.prompt().as_deref(), &mut |_| {}).ok()?;
+            if heard.words.is_empty() && !heard.text.trim().is_empty() {
+                return None;
+            }
+            self.live.close(offset, &heard.words);
+        } else {
+            self.live.skip(samples.len() as u64 / 16);
+        }
+        Some(self.live.text().0)
     }
 }
-
 
 /// The REPL's voice by the daemon's transcription (D15), on a connection
 /// of its own.
@@ -142,9 +325,9 @@ impl Dictation for RemoteVoice {
     fn transcribe(
         &self,
         wav: &[u8],
-        _prompt: Option<&str>,
+        prompt: Option<&str>,
         _say: &mut dyn FnMut(&str),
-    ) -> Result<String, Error> {
+    ) -> Result<Heard, Error> {
         let client = connect(&self.paths, false, self.lang, true)?;
         let request = Request::Transcribe {
             session: self.session.clone(),
@@ -155,43 +338,10 @@ impl Dictation for RemoteVoice {
                 ext: "wav".into(),
                 base64: proto::base64::encode(wav),
             },
-            draft: false,
+            prompt: prompt.map(str::to_owned),
         };
         match client.ask(&request, &mut |_| {})? {
-            Reply::Transcribed { text } => Ok(text),
-            reply => Err(agentlibre_client::Error::Daemon {
-                detail: format!("an unexpected reply: {reply:?}"),
-            }
-            .into()),
-        }
-    }
-}
-
-/// The draft of the live dictation by the daemon's draft server (AGL-127,
-/// D4): each chunk goes on a connection of its own, as `RemoteVoice`'s
-/// does, and the worker's one thread keeps their order.
-pub struct RemoteDraft {
-    pub paths: Paths,
-    pub session: String,
-    pub lang: Lang,
-}
-
-impl DraftEngine for RemoteDraft {
-    fn transcribe(&self, wav: &[u8]) -> Result<String, Error> {
-        let client = connect(&self.paths, false, self.lang, true)?;
-        let request = Request::Transcribe {
-            session: self.session.clone(),
-            audio: proto::Attached {
-                number: 1,
-                kind: proto::MediaKind::Audio,
-                name: "chunk.wav".into(),
-                ext: "wav".into(),
-                base64: proto::base64::encode(wav),
-            },
-            draft: true,
-        };
-        match client.ask(&request, &mut |_| {})? {
-            Reply::Transcribed { text } => Ok(text),
+            Reply::Transcribed { text, words } => Ok(Heard { text, words }),
             reply => Err(agentlibre_client::Error::Daemon {
                 detail: format!("an unexpected reply: {reply:?}"),
             }
@@ -201,83 +351,4 @@ impl DraftEngine for RemoteDraft {
 }
 
 #[cfg(test)]
-mod seam_tests {
-    use super::{compose, merge_draft};
-
-    #[test]
-    fn the_block_is_confirmed_text_then_the_draft_beyond() {
-        let drafts = vec![(1200, "пере проверка".to_string()), (2400, "проверка связи".to_string())];
-        // Nothing confirmed yet: the draft whole, seam folded.
-        assert_eq!(compose("", &drafts, 0), "пере проверка связи");
-        // A piece confirmed to 1200 ms: the draft words it covers leave,
-        // the later draft stays, the meeting seam folds once (D12).
-        assert_eq!(compose("Проверка", &drafts, 1200), "Проверка связи");
-        // All confirmed, nothing owed: no draft beyond.
-        assert_eq!(compose("проверка связи", &[], 2400), "проверка связи");
-    }
-
-    #[test]
-    fn the_words_on_the_seam_are_spoken_once() {
-        // The windows overlap in audio, so the engine hears "still wa"
-        // twice: the draft must not write it twice (D10).
-        assert_eq!(merge_draft("he said still waiting", "still waiting for you"), "he said still waiting for you");
-    }
-
-    #[test]
-    fn the_seam_survives_case_and_punctuation_disputes() {
-        // Two hearings of the same syllable disagree on commas and
-        // caps; the fold does not care.
-        assert_eq!(merge_draft("пришел, и", "И ушел"), "пришел, и ушел");
-    }
-
-    #[test]
-    fn no_seam_means_plain_append() {
-        assert_eq!(merge_draft("one two", "three four"), "one two three four");
-        assert_eq!(merge_draft("", "first"), "first");
-        assert_eq!(merge_draft("kept", ""), "kept");
-    }
-
-    #[test]
-    fn a_repeated_word_is_not_eaten_when_it_is_not_the_seam() {
-        // The fold looks only at the seam: a word that repeats in the
-        // middle of the new text is nobody's echo.
-        assert_eq!(merge_draft("the word", "a word here more"), "the word a word here more");
-    }
-}
-
-#[cfg(test)]
-mod worker_tests {
-    use std::time::Duration;
-
-    use super::*;
-
-    /// An engine that hears each chunk as its first byte, and fails on 0.
-    struct Fake;
-
-    impl DraftEngine for Fake {
-        fn transcribe(&self, wav: &[u8]) -> Result<String, Error> {
-            match wav.first() {
-                Some(0) | None => Err(agentlibre_client::Error::Gone.into()),
-                Some(2) => Ok(String::new()),
-                Some(byte) => Ok(format!("w{byte}")),
-            }
-        }
-    }
-
-    #[test]
-    fn a_failed_or_empty_chunk_shows_nothing_and_the_next_still_comes() {
-        // AGL-127, traps: a draft's failure is silent; the final pass has
-        // the last word (AGL-122, D7).
-        let worker = DraftWorker::start(Arc::new(Fake));
-        for (n, chunk) in [vec![0u8], vec![2], vec![7]].into_iter().enumerate() {
-            worker.chunks.send((chunk, n as u64)).unwrap();
-        }
-        let (text, end) = worker.texts.recv_timeout(Duration::from_secs(5)).unwrap();
-        // The worker keeps the latest window when it falls behind, so the
-        // one that comes out is the last that was told, or an earlier one
-        // that was heard before it came.
-        assert_eq!(text, "w7");
-        assert_eq!(end, 2);
-        assert!(worker.texts.try_recv().is_err());
-    }
-}
+mod tests;

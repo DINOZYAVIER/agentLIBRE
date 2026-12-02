@@ -245,8 +245,6 @@ fn run(args: Args, lang: Lang) -> Result<bool, Box<dyn std::error::Error>> {
     let reasoning = signal(None::<ReasoningLevel>);
     let pending = signal(Vec::<Pending>::new());
     let counts = signal([0u32; 3]);
-    // Whether the daemon has a draft server for the dictation (AGL-127, D4).
-    let drafts = signal(false);
     let confirm = signal(None::<String>);
     let switching = signal(None::<slash::Switch>);
     // `/function new`: the name and the Function it copies, until the
@@ -304,7 +302,6 @@ fn run(args: Args, lang: Lang) -> Result<bool, Box<dyn std::error::Error>> {
                         reasoning.set(Some(level));
                     }
                     counts.set(opened.session.media);
-                    drafts.set(opened.drafts);
                     chat.update(|chat| chat.opened(&opened));
                     pending.set(Vec::new());
                     let id = opened.session.id;
@@ -514,7 +511,6 @@ fn run(args: Args, lang: Lang) -> Result<bool, Box<dyn std::error::Error>> {
                     panel,
                     focus,
                     whole,
-                    drafts,
                     quit: quit.clone(),
                     repl,
                     handle: handle.clone(),
@@ -625,8 +621,6 @@ struct State {
     focus: Signal<usize>,
     /// Whether the focused message is read whole (D3).
     whole: Signal<bool>,
-    /// Whether the daemon drafts a dictation.
-    drafts: Signal<bool>,
     quit: katarsa_app::Quit,
     /// The user's `repl` settings (D4).
     repl: ReplSettings,
@@ -692,7 +686,6 @@ fn build(out: &Arc<Client>, state: State) -> Ui {
         panel,
         focus,
         whole,
-        drafts,
         quit,
         repl,
         handle,
@@ -875,8 +868,8 @@ fn build(out: &Arc<Client>, state: State) -> Ui {
         ON_VOICE.with(|slot| *slot.borrow_mut() = Some(Box::new(on_voice)));
     }
     let microphone = voice::Voice::default();
-    // The draft grows in the field while the human speaks (AGL-122): the
-    // loop looks at the recording's chunks ten times a second.
+    // The live text grows in the field while the human speaks (AGL-169,
+    // D8): the loop looks at the recording ten times a second.
     {
         let microphone = microphone.clone();
         let on_tick = move || {
@@ -893,11 +886,8 @@ fn build(out: &Arc<Client>, state: State) -> Ui {
         let microphone = microphone.clone();
         let handle = handle.clone();
         move |alt: bool| {
-            let draft = (drafts.get() && !microphone.recording())
-                .then(|| session.get())
-                .flatten()
-                .map(|id| (id, lang));
-            match microphone.press(alt, repl.max_record_seconds, draft, lang) {
+            let live = (!microphone.recording()).then(|| session.get()).flatten();
+            match microphone.press(alt, repl.max_record_seconds, live, lang) {
             voice::Press::Started(mode) => {
                 before.set(prompt.get());
                 heard.set(Some(recording_line(mode, lang)));
@@ -926,9 +916,9 @@ fn build(out: &Arc<Client>, state: State) -> Ui {
                 heard.set(None);
                 chat.update(|chat| chat.note(&error, Role::StatusFailure));
             }
-            voice::Press::Stopped(wav, mode) => {
+            voice::Press::Stopped(stopped, mode) => {
                 stop_ticking(ticker);
-                // The draft gives way to the whole recording's text.
+                // The live text gives way to the recording's text.
                 prompt.set(before.get());
                 let Some(id) = session.get() else {
                     heard.set(None);
@@ -937,7 +927,7 @@ fn build(out: &Arc<Client>, state: State) -> Ui {
                 heard.set(Some(transcribing_line(lang)));
                 let handle = handle.clone();
                 std::thread::spawn(move || {
-                    let text = voice::transcribe(&wav, id, lang);
+                    let text = voice::transcribe(stopped, id, lang);
                     handle.post(move || {
                         ON_VOICE.with(|slot| {
                             if let Some(on_voice) = slot.borrow_mut().as_mut() {

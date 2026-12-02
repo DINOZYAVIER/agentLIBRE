@@ -1,11 +1,10 @@
 //! Recording the human's voice from the microphone (AGL-016): `ffmpeg`
 //! reads the system's default source through the Pulse layer of PipeWire
-//! and writes 16 kHz mono WAV, which whisper reads as it is (D4). AGL-122
-//! adds a chunking mode: the same stream is cut at speech ends by an
-//! energy VAD (D6), so a draft engine can transcribe while the human
-//! speaks; `stop` still returns the whole recording for the final pass.
+//! and writes 16 kHz mono WAV, which whisper reads as it is (D4). The live
+//! mode (AGL-169, D5) reads the same stream raw and keeps it whole, so
+//! whisper can hear any stretch of it while the human speaks; an energy
+//! VAD (AGL-122, D6) tells where the voice is; `stop` returns the whole.
 
-use std::collections::VecDeque;
 use std::fs;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -28,23 +27,21 @@ pub trait Recording: Send {
     /// Whether it ended by itself: the limit was reached, or `ffmpeg`
     /// stopped.
     fn finished(&mut self) -> bool;
-    /// A finished speech chunk as a 16 kHz mono WAV and the millisecond
-    /// of the recording it ends at, without waiting (AGL-122, D6);
-    /// `None` — none yet, or this mode does not chunk.
-    fn poll_chunk(&mut self) -> Option<(Vec<u8>, u64)> {
+    /// Takes in what the microphone gave since the last look, without
+    /// waiting, and answers how many milliseconds the recording holds
+    /// (AGL-169, D5); `None` — this mode writes a file and is not live.
+    fn pull(&mut self) -> Option<u64> {
         None
     }
-    /// A finished piece of the whole recording for the final pass
-    /// (AGL-122, D12): the audio since the last piece, ending at the
-    /// first pause six or more seconds in, forced at twelve; `None` —
-    /// none ready, or this mode keeps no whole.
-    fn take_final(&mut self) -> Option<(Vec<u8>, u64)> {
+    /// The first millisecond at `from_ms` or after it where the voice is
+    /// (AGL-122, D6), in what `pull` took in; `None` — silence.
+    fn voiced_from(&self, _from_ms: u64) -> Option<u64> {
         None
     }
-    /// The last piece of the whole recording, up to the sample reached
-    /// so far (AGL-122, D12); `None` when nothing meaningful is left.
-    fn take_final_tail(&mut self) -> Option<(Vec<u8>, u64)> {
-        None
+    /// A 16 kHz mono WAV of the recording from `from_ms` to what `pull`
+    /// took in.
+    fn audio_from(&self, _from_ms: u64) -> Vec<u8> {
+        Vec::new()
     }
     /// Ends it and returns the WAV.
     fn stop(self: Box<Self>) -> Result<Vec<u8>, Error>;
@@ -59,200 +56,59 @@ pub fn start(limit: u32) -> Result<Box<dyn Recording>, Error> {
     Ffmpeg::start(ffmpeg.as_os_str(), limit).map(|recording| Box::new(recording) as Box<dyn Recording>)
 }
 
-/// Starts a chunking recording of at most `limit` seconds (AGL-122, D6):
-/// `poll_chunk` gives the speech chunks as they end, `stop` — the whole
-/// recording.
-pub fn start_chunked(limit: u32, vad: Vad) -> Result<Box<dyn Recording>, Error> {
+/// Starts a live recording of at most `limit` seconds (AGL-169, D5):
+/// `pull`, `voiced_from` and `audio_from` give it as it grows, `stop` —
+/// the whole recording.
+pub fn start_live(limit: u32) -> Result<Box<dyn Recording>, Error> {
     let ffmpeg = agentlibre_common::programs::program("ffmpeg").map_err(agentlibre_common::error::Error::from)?;
-    Ffmpeg::start_chunked(ffmpeg.as_os_str(), limit, vad)
-        .map(|recording| Box::new(recording) as Box<dyn Recording>)
+    Ffmpeg::start_live(ffmpeg.as_os_str(), limit).map(|recording| Box::new(recording) as Box<dyn Recording>)
 }
 
-/// The thresholds of the energy VAD that cuts a recording into draft
-/// chunks (AGL-122, D6).
-#[derive(Clone, Copy, Debug)]
-pub struct Vad {
-    /// RMS at or above this (of 32767) is speech; −41 dB ≈ 300 suits a
-    /// quiet studio mic: the room's hum sits near 200, speech peaks over
-    /// 700 — measured on the human's own recordings, not on ffmpeg's
-    /// book-example −30 dB, which their levels never reach.
-    pub rms_on: i64,
-    /// A window leaves the chunker this often, pause or no pause
-    /// (AGL-122, D10): the draft answers on the clock, not on phrases.
-    pub hop_ms: u32,
-    /// How much of the previous window's tail a new window repeats; the
-    /// repeated words fall out at the text, where the worker matches
-    /// them, not at the audio.
-    pub overlap_ms: u32,
-}
-
-impl Default for Vad {
-    fn default() -> Vad {
-        Vad { rms_on: 300, hop_ms: 1200, overlap_ms: 800 }
-    }
-}
+/// The RMS (of 32767) at or above which a frame is voice (AGL-122, D6):
+/// −41 dB ≈ 300 suits a quiet studio mic: the room's hum sits near 200,
+/// speech peaks over 700 — measured on the human's own recordings, not on
+/// ffmpeg's book-example −30 dB, which their levels never reach.
+const VOICE_RMS: i64 = 300;
 
 /// A frame: 20 ms of 16 kHz mono audio.
 const FRAME_SAMPLES: usize = 320;
 
-/// Cuts a 16 kHz mono PCM stream into rolling draft windows
-/// (AGL-122, D10): every `hop_ms` the audio since the last window goes
-/// out — the next one starting `overlap_ms` before the previous cut —
-/// and a window with no loud frame is dropped whole, silence being
-/// cheap to keep but dear to transcribe.
-#[derive(Debug)]
-pub struct Chunker {
-    vad: Vad,
-    /// The kept audio, from `base` on; never longer than a window plus
-    /// the overlap, so the positions below are `base + kept.len()`.
-    kept: VecDeque<i16>,
-    base: u64,
-    /// Samples fed since the start.
-    written: u64,
-    /// The pending window's start, `None` while the silence holds.
-    start: Option<u64>,
-    /// A loud frame came since the last window.
-    voiced: bool,
-    /// The sample position the next window is due at.
-    due: u64,
-    hop_samples: u64,
-    tail_samples: u64,
-}
-
-impl Chunker {
-    pub fn new(vad: Vad) -> Chunker {
-        Chunker {
-            vad,
-            kept: VecDeque::new(),
-            base: 0,
-            written: 0,
-            start: None,
-            voiced: false,
-            due: (vad.hop_ms as u64) * 16,
-            hop_samples: (vad.hop_ms as u64) * 16,
-            tail_samples: (vad.overlap_ms as u64) * 16,
-        }
-    }
-
-    /// The RMS of the frame, or `None` when it is not whole.
-    fn rms(frame: &[i16]) -> Option<i64> {
-        if frame.len() < FRAME_SAMPLES {
-            return None;
-        }
-        let sum: i64 = frame.iter().map(|s| (*s as i64) * (*s as i64)).sum();
-        Some(((sum / FRAME_SAMPLES as i64) as f64).sqrt() as i64)
-    }
-
-    /// Feeds samples; every finished window comes out as it ends, with
-    /// the sample position it ends at.
-    pub fn push(&mut self, samples: &[i16]) -> Vec<(u64, Vec<i16>)> {
-        let mut out = Vec::new();
-        for frame in samples.chunks(FRAME_SAMPLES) {
-            self.kept.extend(frame.iter().copied());
-            self.written += frame.len() as u64;
-            let rms = match Chunker::rms(frame) {
-                Some(rms) => rms,
-                // The last, short frame of a stream: kept, never judged.
-                None => continue,
-            };
-            if rms >= self.vad.rms_on {
-                let back = (self.written - frame.len() as u64)
-                    .saturating_sub(self.tail_samples)
-                    .max(self.base);
-                self.start = Some(self.start.map_or(back, |s| s.min(back)));
-                self.voiced = true;
-            }
-            if self.written >= self.due {
-                self.due = self.written + self.hop_samples;
-                if self.voiced {
-                    out.push(self.cut());
-                } else {
-                    self.drop_silence();
-                }
-            }
-        }
-        out
-    }
-
-    /// The pending window at the end of the recording: whatever speech
-    /// has no window yet goes out whole, with its end position.
-    pub fn flush(&mut self) -> Option<(u64, Vec<i16>)> {
-        let start = self.start?;
-        self.start = None;
-        self.voiced = false;
-        if start >= self.written {
-            return None;
-        }
-        Some((self.written, self.take(start, self.written)))
-    }
-
-    /// Closes the window, from its start to now, and opens the next one
-    /// `overlap_ms` before the cut, so no word is lost on the seam.
-    fn cut(&mut self) -> (u64, Vec<i16>) {
-        let start = self.start.take().unwrap_or(self.base).max(self.base);
-        self.start = Some((self.written - self.tail_samples).max(self.base));
-        self.voiced = false;
-        (self.written, self.take(start, self.written))
-    }
-
-    /// A window of pure silence: nothing to hear, nothing to keep.
-    fn drop_silence(&mut self) {
-        self.start = None;
-        self.voiced = false;
-        self.take(self.written, self.written);
-    }
-
-    /// The kept samples from `from` to `to`, dropping what lies before
-    /// the next chunk can need.
-    fn take(&mut self, from: u64, to: u64) -> Vec<i16> {
-        debug_assert!(from >= self.base && to <= self.written && to >= from);
-        let head = (from - self.base) as usize;
-        let chunk: Vec<i16> = self.kept.iter().skip(head).take((to - from) as usize).copied().collect();
-        let keep_from = self.start.unwrap_or(self.written);
-        if keep_from > self.base {
-            self.kept.drain(..(keep_from - self.base) as usize);
-            self.base = keep_from;
-        }
-        chunk
-    }
-}
-
-/// The final-pass segmenter of the whole recording (AGL-122, D12): the
-/// first pause of a quarter second at least six seconds into the piece,
-/// a forced cut at twelve, and the next piece starting a second and a
-/// half back so no word stands on the seam alone. `scan` remembers how
-/// far the pauses were already sought; positions are samples of `full`.
-const FINAL_MIN: usize = 6 * 16000;
-const FINAL_MAX: usize = 12 * 16000;
-const FINAL_PAUSE_FRAMES: usize = 13;
-const FINAL_QUIET: i64 = 150;
-const FINAL_OVERLAP: usize = 1500 * 16;
-
-fn segment_cut(full: &[i16], next: usize, scan: &mut usize) -> Option<usize> {
-    let min = next + FINAL_MIN;
-    if full.len() < min {
+/// The RMS of a whole frame, `None` for a short one.
+fn rms(frame: &[i16]) -> Option<i64> {
+    if frame.len() < FRAME_SAMPLES {
         return None;
     }
-    *scan = (*scan).max(min);
-    let limit = (next + FINAL_MAX).min(full.len());
-    let mut quiet = 0;
-    while *scan + FRAME_SAMPLES <= limit {
-        let frame = Chunker::rms(&full[*scan..*scan + FRAME_SAMPLES]).unwrap_or(0);
-        if frame < FINAL_QUIET {
-            quiet += 1;
-        } else {
-            quiet = 0;
+    let sum: i64 = frame.iter().map(|s| (*s as i64) * (*s as i64)).sum();
+    Some(((sum / FRAME_SAMPLES as i64) as f64).sqrt() as i64)
+}
+
+/// The first millisecond at `from_ms` or after it of a frame of voice in
+/// `samples` (16 kHz mono); `None` — silence to the end.
+pub fn first_voice(samples: &[i16], from_ms: u64) -> Option<u64> {
+    let from = ((from_ms * 16) as usize).min(samples.len());
+    samples[from..]
+        .chunks(FRAME_SAMPLES)
+        .position(|frame| rms(frame).is_some_and(|rms| rms >= VOICE_RMS))
+        .map(|frame| from_ms + (frame * FRAME_SAMPLES / 16) as u64)
+}
+
+/// The samples of a 16 kHz mono 16-bit WAV: those of its `data` chunk.
+pub fn samples_of(wav: &[u8]) -> Vec<i16> {
+    let mut at = 12;
+    while at + 8 <= wav.len() {
+        let size = u32::from_le_bytes([wav[at + 4], wav[at + 5], wav[at + 6], wav[at + 7]]) as usize;
+        let body = at + 8;
+        if &wav[at..at + 4] == b"data" {
+            let end = body.saturating_add(size).min(wav.len());
+            return wav[body..end].as_chunks::<2>().0.iter().map(|b| i16::from_le_bytes(*b)).collect();
         }
-        *scan += FRAME_SAMPLES;
-        if quiet >= FINAL_PAUSE_FRAMES {
-            return Some(*scan - quiet * FRAME_SAMPLES + FRAME_SAMPLES);
-        }
+        at = body.saturating_add(size + size % 2);
     }
-    (full.len() >= next + FINAL_MAX).then(|| next + FINAL_MAX)
+    Vec::new()
 }
 
 /// A 16 kHz mono WAV of `samples`.
-fn wav16k(samples: &[i16]) -> Vec<u8> {
+pub fn wav16k(samples: &[i16]) -> Vec<u8> {
     let data = samples.len() * 2;
     let mut out = Vec::with_capacity(44 + data);
     out.extend_from_slice(b"RIFF");
@@ -273,7 +129,7 @@ fn wav16k(samples: &[i16]) -> Vec<u8> {
     out
 }
 
-/// The arguments of `ffmpeg` for a chunking recording: raw PCM to
+/// The arguments of `ffmpeg` for a live recording: raw PCM to
 /// stdout, at most `limit` seconds.
 fn ffmpeg_raw_args(limit: u32) -> Vec<std::ffi::OsString> {
     ["-v", "error", "-f", "pulse", "-i", "default", "-ar", "16000", "-ac", "1", "-f", "s16le", "-t"]
@@ -285,138 +141,42 @@ fn ffmpeg_raw_args(limit: u32) -> Vec<std::ffi::OsString> {
 }
 
 #[cfg(test)]
-mod chunker_tests {
+mod voice_tests {
     use super::*;
 
-    fn tone(n: usize) -> Vec<i16> {
-        let mut v = Vec::with_capacity(n);
-        for i in 0..n {
-            v.push(if i / 32 % 2 == 0 { 6000 } else { -6000 });
-        }
-        v
-    }
-
-    fn silence(n: usize) -> Vec<i16> {
-        vec![0; n]
+    fn tone(n: usize, level: i16) -> Vec<i16> {
+        (0..n).map(|i| if i / 32 % 2 == 0 { level } else { -level }).collect()
     }
 
     #[test]
-    fn a_window_leaves_on_the_clock() {
-        // The draft answers on the clock, not on phrases (D10): speech
-        // gets its window at the hop even though it never paused.
-        let mut c = Chunker::new(Vad::default()); // 1.2 s hop
-        let mut chunks = Vec::new();
-        chunks.extend(c.push(&tone(20 * FRAME_SAMPLES)));
-        assert!(chunks.is_empty(), "the hop has not come yet");
-        chunks.extend(c.push(&tone(40 * FRAME_SAMPLES)));
-        assert_eq!(chunks.len(), 1);
+    fn the_voice_is_found_after_the_silence() {
+        // One second of silence, then speech: the voice starts at 1000 ms.
+        let mut samples = vec![0; 16000];
+        samples.extend(tone(16000, 6000));
+        assert_eq!(first_voice(&samples, 0), Some(1000));
+        assert_eq!(first_voice(&samples, 1500), Some(1500));
+        assert_eq!(first_voice(&samples[..16000], 0), None, "silence only");
+        assert_eq!(first_voice(&samples, 5000), None, "past the end");
     }
 
     #[test]
-    fn windows_come_out_in_order_on_one_breath() {
-        let mut c = Chunker::new(Vad::default());
-        let mut chunks = Vec::new();
-        chunks.extend(c.push(&tone(30 * FRAME_SAMPLES)));
-        chunks.extend(c.push(&tone(40 * FRAME_SAMPLES)));
-        chunks.extend(c.push(&tone(60 * FRAME_SAMPLES)));
-        chunks.extend(c.push(&tone(30 * FRAME_SAMPLES)));
-        assert!(chunks.len() >= 2, "{:?}", chunks.len());
+    fn the_default_threshold_hears_a_quiet_mic() {
+        // The human's levels: speech around 700 RMS, room hum around 190
+        // (AGL-122, D6).
+        assert_eq!(first_voice(&tone(40 * FRAME_SAMPLES, 700), 0), Some(0));
+        assert_eq!(first_voice(&tone(40 * FRAME_SAMPLES, 190), 0), None);
     }
 
     #[test]
-    fn a_silent_window_opens_nothing() {
-        let mut c = Chunker::new(Vad::default());
-        let chunks = c.push(&silence(200 * FRAME_SAMPLES));
-        assert!(chunks.is_empty(), "silence never reaches the engine");
-        assert!(c.flush().is_none());
-        // Speech after a silence starts a fresh window, not a re-heard
-        // quarter-hour of dropped quiet.
-        let mut chunks = c.push(&tone(30 * FRAME_SAMPLES));
-        chunks.extend(c.push(&tone(40 * FRAME_SAMPLES)));
-        assert_eq!(chunks.len(), 1);
-        assert!(chunks[0].1.len() <= 80 * FRAME_SAMPLES, "{:?}", chunks[0].1.len());
-    }
-
-    #[test]
-    fn the_next_window_repeats_the_tail_of_the_previous() {
-        // The seam of consecutive windows carries `overlap_ms` of the
-        // same audio; the worker folds the doubled words at the text.
-        let vad = Vad { hop_ms: 400, overlap_ms: 300, ..Vad::default() };
-        let mut c = Chunker::new(vad);
-        let chunks = c.push(&tone(60 * FRAME_SAMPLES));
-        assert!(chunks.len() >= 2, "{:?}", chunks.len());
-        assert_eq!(&chunks[0].1[chunks[0].1.len() - 4800..], &chunks[1].1[..4800]);
-    }
-
-    #[test]
-    fn flush_keeps_the_unfinished_tail() {
-        let mut c = Chunker::new(Vad::default());
-        assert!(c.push(&tone(2 * 20 * FRAME_SAMPLES)).is_empty());
-        let tail = c.flush().unwrap();
-        assert!(tail.1.len() >= 2 * 20 * FRAME_SAMPLES);
-        assert!(c.flush().is_none());
-    }
-
-    #[test]
-    fn flush_of_silence_only_gives_nothing() {
-        let mut c = Chunker::new(Vad::default());
-        c.push(&silence(20 * FRAME_SAMPLES));
-        assert!(c.flush().is_none());
-    }
-
-    #[test]
-    fn the_default_thresholds_hear_a_quiet_mic() {
-        // The human's levels: speech around 700 RMS, room hum around
-        // 190 — the chunker must cut on those, not on book volumes.
-        let mut c = Chunker::new(Vad::default());
-        let quiet: Vec<i16> = (0..200 * FRAME_SAMPLES)
-            .map(|i| if i / 32 % 2 == 0 { 700 } else { -700 })
-            .collect();
-        let hum: Vec<i16> = (0..40 * FRAME_SAMPLES).map(|i| if i / 8 % 2 == 0 { 190 } else { -190 }).collect();
-        let chunks = c.push(&quiet);
-        assert!(!chunks.is_empty(), "the human's speech level cuts windows");
-        let mut hum_only = Chunker::new(Vad::default());
-        let chunks = hum_only.push(&hum);
-        assert!(chunks.is_empty(), "the room hum alone opens no window");
-    }
-
-    #[test]
-    fn a_final_piece_ends_at_a_pause_after_the_floor() {
-        // Eight seconds of speech, then a pause: the piece ends there,
-        // the pause being past the six-second floor (D12).
-        let mut full = tone(8 * 16000);
-        full.extend(silence(20 * FRAME_SAMPLES));
-        let mut scan = 0;
-        let cut = segment_cut(&full, 0, &mut scan).unwrap();
-        let pause = 8 * 16000;
-        assert!(pause as i64 - cut as i64 <= FRAME_SAMPLES as i64, "{cut}");
-    }
-
-    #[test]
-    fn a_pause_before_the_floor_is_not_the_end() {
-        // A pause at three seconds is too early for a piece's end; with
-        // no later pause the force at twelve cuts.
-        let mut full = tone(3 * 16000);
-        full.extend(silence(16000));
-        full.extend(tone(9 * 16000));
-        let mut scan = 0;
-        assert_eq!(segment_cut(&full, 0, &mut scan), Some(FINAL_MAX));
-    }
-
-    #[test]
-    fn no_piece_before_the_floor() {
-        let full = tone(5 * 16000);
-        let mut scan = 0;
-        assert_eq!(segment_cut(&full, 0, &mut scan), None);
-    }
-
-    #[test]
-    fn wav16k_carries_the_samples() {        let bytes = wav16k(&[1, -2]);
+    fn wav16k_carries_the_samples_and_gives_them_back() {
+        let bytes = wav16k(&[1, -2]);
         assert_eq!(&bytes[0..4], b"RIFF");
         assert_eq!(&bytes[8..12], b"WAVE");
         assert_eq!(&bytes[12..16], b"fmt ");
         assert_eq!(&bytes[36..40], b"data");
         assert_eq!(&bytes[44..], &[1, 0, 0xfe, 0xff]);
+        assert_eq!(samples_of(&bytes), [1, -2]);
+        assert!(samples_of(b"RIFF").is_empty());
     }
 }
 
@@ -436,19 +196,12 @@ fn ffmpeg_args(limit: u32, path: &Path) -> Vec<std::ffi::OsString> {
 
 struct Ffmpeg {
     child: Option<Child>,
-    /// The file of a plain recording; a chunking one pipes stdout and
-    /// keeps the whole in `full` instead (AGL-122, D6).
+    /// The file of a plain recording; a live one pipes stdout and keeps
+    /// the whole in `full` instead (AGL-169, D5).
     path: PathBuf,
     rx: Option<Receiver<Vec<i16>>>,
-    chunker: Option<Chunker>,
+    live: bool,
     full: Vec<i16>,
-    /// Windows a single read cut but this poll has not given up yet,
-    /// each with the sample it ends at.
-    pending: std::collections::VecDeque<(Vec<i16>, u64)>,
-    /// Where the next final piece starts in `full` (AGL-122, D12).
-    final_next: usize,
-    /// How far the pauses for it were already sought.
-    final_scan: usize,
 }
 
 impl Ffmpeg {
@@ -490,11 +243,8 @@ impl Ffmpeg {
             child: Some(child),
             path,
             rx: None,
-            chunker: None,
+            live: false,
             full: Vec::new(),
-            pending: std::collections::VecDeque::new(),
-            final_next: 0,
-            final_scan: 0,
         };
         // No source or no sound server: ffmpeg fails at once, and the
         // human is told before speaking.
@@ -511,9 +261,9 @@ impl Ffmpeg {
         Ok(recording)
     }
 
-    /// A chunking recording: raw PCM from stdout, cut by the energy VAD
-    /// (AGL-122, D6). The same SIGINT care as in `start`.
-    fn start_chunked(program: &std::ffi::OsStr, limit: u32, vad: Vad) -> Result<Ffmpeg, Error> {
+    /// A live recording: raw PCM from stdout, kept whole (AGL-169, D5).
+    /// The same SIGINT care as in `start`.
+    fn start_live(program: &std::ffi::OsStr, limit: u32) -> Result<Ffmpeg, Error> {
         let mut command = Command::new(program);
         command
             .args(ffmpeg_raw_args(limit))
@@ -536,7 +286,7 @@ impl Ffmpeg {
             detail: source.to_string(),
         })?;
         let stdout = child.stdout.take().ok_or(agentlibre_common::media::Error::Ffmpeg {
-            detail: "no stdout of the chunking recorder".into(),
+            detail: "no stdout of the live recorder".into(),
         })?;
         let (tx, rx) = std::sync::mpsc::channel::<Vec<i16>>();
         thread::spawn(move || {
@@ -563,11 +313,8 @@ impl Ffmpeg {
             child: Some(child),
             path: PathBuf::new(),
             rx: Some(rx),
-            chunker: Some(Chunker::new(vad)),
+            live: true,
             full: Vec::new(),
-            pending: std::collections::VecDeque::new(),
-            final_next: 0,
-            final_scan: 0,
         };
         // As in `start`: no source or no sound server fails at once.
         let watched = Instant::now();
@@ -614,55 +361,32 @@ impl Recording for Ffmpeg {
         self.child.is_none() || self.exited().is_some()
     }
 
-    fn poll_chunk(&mut self) -> Option<(Vec<u8>, u64)> {
-        if let Some((chunk, end)) = self.pending.pop_front() {
-            return Some((wav16k(&chunk), end / 16));
+    fn pull(&mut self) -> Option<u64> {
+        if !self.live {
+            return None;
         }
-        let rx = self.rx.as_mut()?;
-        loop {
-            match rx.try_recv() {
-                Ok(samples) => {
-                    self.full.extend(samples.iter().copied());
-                    let chunks = self.chunker.as_mut()?.push(&samples);
-                    let mut queue = std::collections::VecDeque::<(Vec<i16>, u64)>::from(
-                        chunks.into_iter().map(|(end, chunk)| (chunk, end)).collect::<Vec<_>>(),
-                    );
-                    if let Some((chunk, end)) = queue.pop_front() {
-                        self.pending = queue;
-                        return Some((wav16k(&chunk), end / 16));
+        if let Some(rx) = self.rx.as_mut() {
+            loop {
+                match rx.try_recv() {
+                    Ok(samples) => self.full.extend(samples),
+                    Err(TryRecvError::Empty) => break,
+                    Err(TryRecvError::Disconnected) => {
+                        self.rx = None;
+                        break;
                     }
-                }
-                Err(TryRecvError::Empty) => return None,
-                Err(TryRecvError::Disconnected) => {
-                    self.rx = None;
-                    let tail = self
-                        .chunker
-                        .as_mut()
-                        .and_then(|c| c.flush())
-                        .map(|(end, chunk)| (wav16k(&chunk), end / 16));
-                    return tail;
                 }
             }
         }
+        Some(self.full.len() as u64 / 16)
     }
 
-    fn take_final(&mut self) -> Option<(Vec<u8>, u64)> {
-        self.chunker.as_ref()?;
-        let cut = segment_cut(&self.full, self.final_next, &mut self.final_scan)?;
-        let piece = wav16k(&self.full[self.final_next..cut]);
-        self.final_next = cut.saturating_sub(FINAL_OVERLAP);
-        Some((piece, (cut / 16) as u64))
+    fn voiced_from(&self, from_ms: u64) -> Option<u64> {
+        first_voice(&self.full, from_ms)
     }
 
-    fn take_final_tail(&mut self) -> Option<(Vec<u8>, u64)> {
-        self.chunker.as_ref()?;
-        let len = self.full.len();
-        if len < self.final_next + FINAL_OVERLAP / 5 {
-            return None;
-        }
-        let piece = wav16k(&self.full[self.final_next..len]);
-        self.final_next = len;
-        Some((piece, (len / 16) as u64))
+    fn audio_from(&self, from_ms: u64) -> Vec<u8> {
+        let from = ((from_ms * 16) as usize).min(self.full.len());
+        wav16k(&self.full[from..])
     }
 
     fn stop(mut self: Box<Self>) -> Result<Vec<u8>, Error> {
@@ -691,9 +415,9 @@ impl Recording for Ffmpeg {
                 }
             }
         };
-        // The chunking mode keeps the whole in the pipe; the tail of an
-        // unfinished speech segment belongs to it too (AGL-122, D6).
-        if self.rx.take().is_some() {
+        // The live mode keeps the whole from the pipe; what is still in it
+        // belongs to it too (AGL-169, D5).
+        if self.live {
             let drained = Instant::now();
             while let Some(rx) = self.rx.as_mut() {
                 match rx.try_recv() {
@@ -714,9 +438,6 @@ impl Recording for Ffmpeg {
                     }
                 }
             }
-            // The whole already holds every sample, the unfinished
-            // window too: the chunker's copy must not be added again
-            // (the final pass would hear those seconds twice).
             let bytes = wav16k(&self.full);
             if bytes.len() > 44 {
                 return Ok(bytes);
@@ -893,48 +614,41 @@ mod tests {
     }
 
     #[test]
-    fn a_chunking_recording_gives_chunks_while_it_runs_and_the_whole_at_stop() {
-        // Stands for ffmpeg: three speech segments, raw s16le to stdout;
-        // a loud frame is 0x10 bytes (an RMS far over the threshold),
-        // silence comes from /dev/zero.
+    fn a_live_recording_gives_its_audio_while_it_runs_and_the_whole_at_stop() {
+        // Stands for ffmpeg (AGL-169, D5): a second of silence from
+        // /dev/zero, 0.4 s of voice (0x10 bytes, an RMS far over the
+        // threshold), a second of silence, raw s16le to stdout.
         let dir = std::env::temp_dir().join(format!("agentLIBRE-record-pcm-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         let loud = dir.join("loud");
-        {
-            use std::io::Write;
-            let mut f = fs::File::create(&loud).unwrap();
-            f.write_all(&vec![0x10u8; 20 * FRAME_SAMPLES * 2]).unwrap();
-        }
+        fs::write(&loud, vec![0x10u8; 20 * FRAME_SAMPLES * 2]).unwrap();
         let script = dir.join("ffmpeg");
-        let loud_text = loud.to_string_lossy().into_owned();
         fs::write(
             &script,
             format!(
-                "#!/bin/sh\ntrap 'exit 0' INT\nfor i in 1 2 3; do cat {loud}; cat /dev/zero | head -c 32000; done\ncat {loud} | head -c 6400\ncat /dev/zero | head -c 32000\nwhile true; do sleep 0.05; done\n",
-                loud = loud_text
+                "#!/bin/sh\ntrap 'exit 0' INT\nhead -c 32000 /dev/zero; cat {loud}; head -c 32000 /dev/zero\nwhile true; do sleep 0.05; done\n",
+                loud = loud.to_string_lossy()
             ),
         )
         .unwrap();
         fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
 
-        let mut recording = Ffmpeg::start_chunked(script.as_os_str(), 60, Vad::default()).unwrap();
+        let mut recording = Ffmpeg::start_live(script.as_os_str(), 60).unwrap();
         let got = Instant::now();
-        let mut chunks = Vec::new();
-        while chunks.len() < 3 && got.elapsed() < Duration::from_secs(10) {
-            while let Some((chunk, _end)) = recording.poll_chunk() {
-                assert!(chunk.len() > 44);
-                assert_eq!(&chunk[0..4], b"RIFF");
-                chunks.push(chunk);
-            }
+        let mut held = 0;
+        while held < 2400 && got.elapsed() < Duration::from_secs(10) {
+            held = recording.pull().unwrap();
             thread::sleep(Duration::from_millis(30));
         }
-        assert!(chunks.len() >= 2, "chunks: {}", chunks.len());
+        assert_eq!(held, 2400);
+        assert_eq!(recording.voiced_from(0), Some(1000));
+        assert_eq!(recording.voiced_from(1400), None, "silence after the voice");
+        let audio = recording.audio_from(1000);
+        assert_eq!(&audio[0..4], b"RIFF");
+        assert_eq!(audio.len(), 44 + 1400 * 32);
         let whole = Box::new(recording).stop().unwrap();
-        // The whole carries every segment: far more than any single
-        // chunk, plus the 0.2 s tail of the unfinished one.
-        assert!(whole.len() > chunks[0].len() + 44 * 100, "{}", whole.len());
-        assert_eq!(&whole[0..4], b"RIFF");
+        assert_eq!(samples_of(&whole).len(), 2400 * 16);
         let _ = fs::remove_dir_all(&dir);
     }
 }

@@ -246,10 +246,10 @@ impl Daemon {
                 let events = vec![agentlibre_core::session::Event::End(reason)];
                 self.plain(client, &session, Command::Append(events), lang)
             }
-            Request::Transcribe { session, audio, draft } => {
+            Request::Transcribe { session, audio, prompt } => {
                 thread::spawn(move || {
-                    let reply = match self.transcribe(&session, audio, draft) {
-                        Ok(text) => Reply::Transcribed { text },
+                    let reply = match self.transcribe(&session, audio, prompt.as_deref()) {
+                        Ok(heard) => Reply::Transcribed { text: heard.text, words: heard.words },
                         Err(error) => Reply::Refused { error: error.message(lang) },
                     };
                     self.send_to(client, &reply);

@@ -29,9 +29,6 @@ pub enum Error {
     NoTranscriber { id: String },
     /// `transcribe`'s audio is not base64.
     BadAudio,
-    /// `transcribe` of a draft for a session whose whisper has no draft
-    /// server set (AGL-127, D4).
-    NoDraft,
     /// `DaemonRestart` of a daemon the user manager does not hold, so there
     /// is no unit to move (AGL-147, D3).
     NoUnit,
@@ -49,7 +46,6 @@ impl Error {
             Self::SessionHeld { id } => tr!(lang, SESSION_HELD, id = id),
             Self::NoTranscriber { id } => tr!(lang, NO_TRANSCRIBER, id = id),
             Self::BadAudio => tr!(lang, BAD_AUDIO).to_string(),
-            Self::NoDraft => tr!(lang, NO_DRAFT).to_string(),
             Self::NoUnit => tr!(lang, NO_UNIT).to_string(),
         }
     }
@@ -83,12 +79,6 @@ const NO_TRANSCRIBER: Msg = Msg {
 const BAD_AUDIO: Msg = Msg {
     en: "the audio is not base64",
     uk: "аудіо не в base64",
-};
-
-/// `Error::NoDraft`.
-const NO_DRAFT: Msg = Msg {
-    en: "no draft server is set for this session's whisper",
-    uk: "для whisper цієї сесії не задано сервера чернетки",
 };
 
 /// `Error::NoUnit`.

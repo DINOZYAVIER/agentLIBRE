@@ -15,9 +15,9 @@ pub fn allowed(request: &Request) -> bool {
         | Request::Say { .. }
         | Request::Stop { .. }
         | Request::Answer { .. }
-        // A chunk of a live dictation is the REPL's: the draft is not for a
-        // device (AGL-127, D5).
-        | Request::Transcribe { draft: false, .. }
+        // A device's dictation is one pass (AGL-127, D5; AGL-169): the
+        // live hearing, with its prompt, is the REPL's and the chat's.
+        | Request::Transcribe { prompt: None, .. }
         | Request::Close { .. }
         // The list of the past alone, of AGL-126's requests (its D5).
         | Request::Past { .. } => true,
@@ -29,7 +29,7 @@ pub fn allowed(request: &Request) -> bool {
         | Request::New { .. }
         | Request::Compact { .. }
         | Request::Record { .. }
-        | Request::Transcribe { draft: true, .. }
+        | Request::Transcribe { prompt: Some(_), .. }
         | Request::Flow { .. }
         | Request::Planes { .. }
         | Request::Functions { .. }
@@ -87,7 +87,7 @@ mod tests {
             Request::Transcribe {
                 session: s(),
                 audio: audio(),
-                draft: false,
+                prompt: None,
             },
             Request::Close { session: s() },
             Request::Past {
@@ -106,15 +106,16 @@ mod tests {
     }
 
     #[test]
-    fn a_chunk_of_a_draft_is_not_for_a_device() {
-        // AGL-127, D5: the final pass goes on, the draft does not.
-        let transcribe = |draft| Request::Transcribe {
+    fn a_live_hearing_is_not_for_a_device() {
+        // AGL-127, D5; AGL-169: the one pass goes on, a hearing with a
+        // prompt does not.
+        let transcribe = |prompt: Option<&str>| Request::Transcribe {
             session: "s".into(),
             audio: audio(),
-            draft,
+            prompt: prompt.map(str::to_owned),
         };
-        assert!(allowed(&transcribe(false)));
-        assert!(!allowed(&transcribe(true)));
+        assert!(allowed(&transcribe(None)));
+        assert!(!allowed(&transcribe(Some("before"))));
     }
 
     #[test]

@@ -28,30 +28,22 @@ fn due(idle: Duration, elapsed: Duration, busy: bool) -> bool {
 }
 
 impl Daemon {
-    /// An audio's text (D15), by the transcription of the session
-    /// `session`, or refused when it is not open (AGL-136, D1).
-    ///
-    /// With `draft` it is a chunk of a live dictation: the draft server of
-    /// the session's whisper hears it, with no warm-up and no whisper
-    /// (AGL-127, D4); a session with none refuses it.
+    /// What an audio says (D15), by the transcription of the session
+    /// `session`, or refused when it is not open (AGL-136, D1); `prompt`
+    /// the text heard before it in a live dictation (AGL-169, D5).
     pub(super) fn transcribe(
         &self,
         session: &str,
         audio: proto::Attached,
-        draft: bool,
-    ) -> Result<String, Error> {
-        let (voice, drafter) = {
+        prompt: Option<&str>,
+    ) -> Result<Heard, Error> {
+        let voice = {
             let state = self.lock();
             state
                 .sessions
                 .get(session)
-                .map(|entry| (Arc::clone(&entry.voice), entry.draft.clone()))
+                .map(|entry| Arc::clone(&entry.voice))
                 .ok_or_else(|| Error::NoTranscriber { id: session.into() })?
-        };
-        let drafter = if draft {
-            Some(drafter.ok_or(Error::NoDraft)?)
-        } else {
-            None
         };
         let source = wire::attached_of(audio).ok_or(Error::BadAudio)?.source;
         let wav = if source.ext.eq_ignore_ascii_case("wav") {
@@ -59,11 +51,8 @@ impl Daemon {
         } else {
             agentlibre_core::media::audio_to_wav(&source.bytes)?
         };
-        if let Some(drafter) = drafter {
-            return drafter.transcribe(&wav).map_err(Error::from);
-        }
         voice.warm_up(&mut |_| {})?;
-        voice.transcribe(&wav, None, &mut |_| {}).map_err(Error::from)
+        voice.transcribe(&wav, prompt, &mut |_| {}).map_err(Error::from)
     }
     /// One look at the idle clocks (AGL-120, D2): a server whose clock
     /// passed `idle_stop` with no turn running on it stops — its unit, or

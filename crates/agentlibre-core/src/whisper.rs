@@ -21,6 +21,7 @@ use crate::media;
 use agentlibre_common::media::Source;
 use agentlibre_common::settings::{ServerKind, WhisperFile};
 use agentlibre_common::tr;
+use agentlibre_proto::Word;
 
 /// What can go wrong with the whisper server (AGL-014, D22; AGL-121, D66).
 #[derive(Debug)]
@@ -51,8 +52,8 @@ impl Error {
 
 /// `Error::NotSet`.
 const NOT_SET: Msg = Msg {
-    en: "an audio needs the whisper server, and `url` and `model` of `whisper` are not both set; add to {project_path} (this project) or {user_path} (the default of every project):\n\nwhisper = {{ url = \"http://127.0.0.1:18081\"; model = \"ggml-large-v3-q8_0.bin\"; }};",
-    uk: "аудіо потребує whisper-сервера, а `url` і `model` у `whisper` задано не обидва; додай у {project_path} (цей проєкт) або {user_path} (типове для всіх проєктів):\n\nwhisper = {{ url = \"http://127.0.0.1:18081\"; model = \"ggml-large-v3-q8_0.bin\"; }};",
+    en: "an audio needs the whisper server, and `url` and `model` of `whisper` are not both set; add to {project_path} (this project) or {user_path} (the default of every project):\n\nwhisper = {{ url = \"http://127.0.0.1:18081\"; model = \"ggml-large-v3-turbo-q5_0.bin\"; }};",
+    uk: "аудіо потребує whisper-сервера, а `url` і `model` у `whisper` задано не обидва; додай у {project_path} (цей проєкт) або {user_path} (типове для всіх проєктів):\n\nwhisper = {{ url = \"http://127.0.0.1:18081\"; model = \"ggml-large-v3-turbo-q5_0.bin\"; }};",
 };
 
 /// `Error::Transcribe`.
@@ -73,9 +74,6 @@ pub struct WhisperServer {
     pub private_ca: Option<String>,
     pub model: String,
     pub args: Vec<String>,
-    /// The server binary by path (AGL-122, D9); `None` — `whisper-server`
-    /// found in PATH.
-    pub program: Option<String>,
     /// The language the server heard on the first request (AGL-122): from
     /// then on it goes with every request, and whisper stops hearing it
     /// over again — the detection costs the human three seconds a time.
@@ -106,7 +104,6 @@ impl WhisperServer {
             private_ca: settings.private_ca.clone(),
             model: model.clone(),
             args: settings.args.clone().unwrap_or_default(),
-            program: None,
             heard: std::sync::OnceLock::new(),
         })
     }
@@ -184,18 +181,11 @@ pub fn ensure(
         }
         .into());
     }
-    let program = match &server.program {
-        Some(p) => {
-            let path = PathBuf::from(p);
-            if !path.is_file() {
-                return Err(crate::engine::error::Error::EngineNotFound { engine: p.clone() }.into());
-            }
-            path
-        }
-        None => find_program("whisper-server", path_var).ok_or_else(|| error::Error::from(crate::engine::error::Error::EngineNotFound {
+    let program = find_program("whisper-server", path_var).ok_or_else(|| {
+        error::Error::from(crate::engine::error::Error::EngineNotFound {
             engine: "whisper-server".into(),
-        }))?,
-    };
+        })
+    })?;
     let output = Command::new("systemd-run")
         .args(systemd_run_args(server, &program, &model, &host, port))
         .stdin(Stdio::null())
@@ -219,29 +209,40 @@ pub fn ensure(
     wait_ready(&probe, Some(&server.unit), "whisper-server", say, lang)
 }
 
-/// The text of `wav` (16 kHz mono) from the whisper server at `url`.
+/// What whisper heard in an audio: its text and, when the server timed
+/// them, its words (AGL-169, D3).
+#[derive(Debug, Default, PartialEq)]
+pub struct Heard {
+    pub text: String,
+    pub words: Vec<Word>,
+}
+
+/// What `wav` (16 kHz mono) says, by the whisper server at `url`.
 pub fn transcribe(
     url: &str,
     private_ca: Option<&str>,
     heard: &std::sync::OnceLock<String>,
     prompt: Option<&str>,
     wav: &[u8],
-) -> Result<String, error::Error> {
+) -> Result<Heard, error::Error> {
     let boundary = "----agentLIBREwhisper7f3a9c";
     let mut body: Vec<u8> = Vec::new();
-    // Until the server names its language once, ask for the verbose
-    // answer that carries the name; every answer after that says it
-    // up front and skips the three-second re-hearing (AGL-122).
+    // The verbose answer names the language and times the words (AGL-169,
+    // D3); once the language is known it goes with every request, and
+    // whisper stops hearing it over again (AGL-122, D11), nor weighs every
+    // language for the answer.
     let language = heard.get();
     let mut fields: Vec<(&str, &str)> = vec![
-        ("response_format", if language.is_some() { "json" } else { "verbose_json" }),
+        ("response_format", "verbose_json"),
+        ("token_timestamps", "true"),
+        ("no_language_probabilities", "true"),
         ("temperature", "0.0"),
     ];
     if let Some(language) = language {
         fields.push(("language", language));
     }
-    // The tail of what came before, so a piece cut from the middle of
-    // a dictation keeps its punctuation and its words (AGL-122, D12).
+    // The tail of what came before, so the rest of a dictation keeps its
+    // punctuation and its words (AGL-169, D5).
     if let Some(prompt) = prompt.filter(|p| !p.is_empty()) {
         fields.push(("prompt", prompt));
     }
@@ -287,10 +288,45 @@ pub fn transcribe(
     if let Some(detected) = json["language"].as_str() {
         let _ = heard.set(detected.to_owned());
     }
-    json["text"]
+    let text = json["text"]
         .as_str()
         .map(|text| text.split_whitespace().collect::<Vec<_>>().join(" "))
-        .ok_or_else(|| fail("no `text` in the reply".into())).map_err(Into::into)
+        .ok_or_else(|| fail("no `text` in the reply".into()))?;
+    Ok(Heard { text, words: words_of(&json) })
+}
+
+/// The timed words of a `verbose_json` answer (AGL-169, D3): whisper's
+/// tokens, joined into a word from one that starts with a space to the
+/// next such; a word starts with its first token and ends with its last.
+/// An answer with a token not timed has no words.
+fn words_of(json: &serde_json::Value) -> Vec<Word> {
+    let mut words: Vec<Word> = Vec::new();
+    let tokens = json["segments"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .flat_map(|segment| segment["words"].as_array().into_iter().flatten());
+    for token in tokens {
+        let (Some(piece), Some(start), Some(end)) =
+            (token["word"].as_str(), token["start"].as_f64(), token["end"].as_f64())
+        else {
+            return Vec::new();
+        };
+        let ms = |seconds: f64| (seconds * 1000.0).round().max(0.0) as u32;
+        let open = piece.starts_with(char::is_whitespace);
+        let piece = piece.trim();
+        if piece.is_empty() {
+            continue;
+        }
+        match words.last_mut() {
+            Some(word) if !open => {
+                word.text.push_str(piece);
+                word.end_ms = word.end_ms.max(ms(end));
+            }
+            _ => words.push(Word { text: piece.into(), start_ms: ms(start), end_ms: ms(end) }),
+        }
+    }
+    words
 }
 
 /// Who turns a recording into text (AGL-051): the model of the Function when
@@ -378,17 +414,17 @@ impl Voice {
         }
     }
 
-    /// The text of a 16 kHz mono WAV, `prompt` the tail of the text that
-    /// came before it when the WAV is a piece of a longer speech (AGL-122,
-    /// D12).
+    /// What a 16 kHz mono WAV says, `prompt` the tail of the text that
+    /// came before it when the WAV is the rest of a longer speech (AGL-169,
+    /// D5). The model that hears gives no times of its words.
     pub fn transcribe(
         &self,
         wav: &[u8],
         prompt: Option<&str>,
         say: &mut dyn FnMut(&str),
-    ) -> Result<String, error::Error> {
+    ) -> Result<Heard, error::Error> {
         if let (Route::Model, Some((model, _))) = (self.route()?, &self.model) {
-            return model.transcribe(wav);
+            return Ok(Heard { text: model.transcribe(wav)?, words: Vec::new() });
         }
         let server = self.server()?;
         ensure(&server, &self.models, self.path_var.clone(), say, self.lang)?;
@@ -403,69 +439,7 @@ impl Transcriber for Autostart {
         say(&tr!(self.lang, m::TRANSCRIBING, name = source.name));
         let wav = media::audio_to_wav(&source.bytes)?;
         transcribe(&server.url, server.private_ca.as_deref(), &server.heard, None, &wav)
-    }
-}
-
-/// The name every unit of a draft server starts with (AGL-122, D9).
-pub const DRAFT_PREFIX: &str = "agentLIBRE-draft-server";
-
-/// A draft server that nobody feeds for this long goes away on its own
-/// (AGL-122, D9): the fork's `--idle-exit`, spoken to the unit.
-const DRAFT_IDLE: &str = "300";
-
-/// The draft engine of the live dictation (AGL-122, D5, D9): a second
-/// whisper-server, serving a Parakeet model, run as its own transient
-/// unit and asked over the same `/inference` API as whisper.
-pub struct Draft {
-    pub server: WhisperServer,
-    pub models: PathBuf,
-    pub path_var: Option<OsString>,
-}
-
-impl Draft {
-    /// `[whisper]`'s draft keys resolved to a server: `draft_url` and
-    /// `draft_model` set, the model file there — or `None`, which means
-    /// drafts are silently off. `key` names the unit, as the project's
-    /// unit key names whisper's.
-    pub fn of(
-        settings: &WhisperFile,
-        models: &Path,
-        key: &str,
-        path_var: Option<OsString>,
-    ) -> Option<Draft> {
-        let url = settings.draft_url.as_deref()?;
-        let name = settings.draft_model.as_deref()?;
-        let model =
-            if Path::new(name).is_absolute() { PathBuf::from(name) } else { models.join(name) };
-        if !model.is_file() {
-            return None;
-        }
-        let mut args = settings.args.clone().unwrap_or_default();
-        if !args.iter().any(|a| a == "--idle-exit") {
-            args.extend(["--idle-exit".into(), DRAFT_IDLE.into()]);
-        }
-        Some(Draft {
-            server: WhisperServer {
-                unit: format!("{DRAFT_PREFIX}-{key}"),
-                url: url.into(),
-                private_ca: None,
-                // The absolute path: `ensure` joins it with `models`,
-                // and an absolute joins to itself.
-                model: model.to_string_lossy().into_owned(),
-                args,
-                program: settings.draft_program.clone(),
-                heard: std::sync::OnceLock::new(),
-            },
-            models: models.to_path_buf(),
-            path_var,
-        })
-    }
-
-    /// The draft text of a 16 kHz mono WAV chunk: bring the server up
-    /// when it sleeps (the first chunk pays the load, D9), ask, return.
-    pub fn transcribe(&self, wav: &[u8]) -> Result<String, error::Error> {
-        ensure(&self.server, &self.models, self.path_var.clone(), &mut |_| {}, Lang::En)?;
-        transcribe(&self.server.url, self.server.private_ca.as_deref(), &self.server.heard, None, wav)
+            .map(|heard| heard.text)
     }
 }
 
@@ -499,9 +473,6 @@ mod tests {
             model: Some("w.bin".into()),
             args: Some(vec!["-t".into(), "12".into()]),
             private_ca: None,
-            draft_model: None,
-            draft_program: None,
-            draft_url: None,
         });
         let server = WhisperServer::of(&ws, &settings, Path::new("/c/settings.nix")).unwrap();
         assert_eq!(server.unit, "agentLIBRE-whisper-server-60af300abea6");
@@ -540,9 +511,6 @@ mod tests {
             url: Some("http://127.0.0.1:18081".into()),
             model: Some("w.bin".into()),
             args: None,
-            draft_model: None,
-            draft_program: None,
-            draft_url: None,
             private_ca: None,
         };
         assert!(voice.ready().is_ok());
@@ -612,7 +580,7 @@ mod tests {
         assert_eq!(voice.route().unwrap(), Route::Model);
         assert!(voice.ready().is_ok());
         assert!(voice.warm_up(&mut |_| {}).is_ok());
-        assert_eq!(voice.transcribe(b"RIFF", None, &mut |_| {}).unwrap(), "words");
+        assert_eq!(voice.transcribe(b"RIFF", None, &mut |_| {}).unwrap(), Heard { text: "words".into(), words: Vec::new() });
         let request = kept.lock().unwrap().clone();
         assert!(request.starts_with("POST /v1/chat/completions"), "{request}");
         assert!(request.contains("input_audio") && request.contains(&crate::media::base64(b"RIFF")));
@@ -647,7 +615,6 @@ mod tests {
             private_ca: None,
             model: "w.bin".into(),
             args: vec!["-t".into(), "12".into(), "-l".into(), "uk".into()],
-            program: None,
             heard: std::sync::OnceLock::new(),
         };
         let args = systemd_run_args(
@@ -724,13 +691,16 @@ mod tests {
     #[test]
     fn the_audio_goes_as_a_multipart_form_and_the_text_comes_back_trimmed() {
         let (url, handle) = one_reply(200, "{\"text\":\" And so my fellow Americans,\\n ask not\\n\"}");
-        let text = transcribe(&url, None, &std::sync::OnceLock::new(), None, b"RIFFwav").unwrap();
-        assert_eq!(text, "And so my fellow Americans, ask not");
+        let heard = transcribe(&url, None, &std::sync::OnceLock::new(), None, b"RIFFwav").unwrap();
+        assert_eq!(heard.text, "And so my fellow Americans, ask not");
+        assert!(heard.words.is_empty());
         let request = String::from_utf8_lossy(&handle.join().unwrap()).to_string();
         assert!(request.starts_with("POST /inference HTTP/1.1"), "{request}");
         assert!(request.contains("multipart/form-data; boundary="));
         assert!(request.contains("name=\"file\"; filename=\"audio.wav\""));
         assert!(request.contains("name=\"response_format\"\r\n\r\nverbose_json"));
+        assert!(request.contains("name=\"token_timestamps\"\r\n\r\ntrue"));
+        assert!(!request.contains("name=\"prompt\""), "{request}");
         assert!(request.contains("RIFFwav"));
     }
 
@@ -748,7 +718,38 @@ mod tests {
         transcribe(&url, None, &heard, None, b"x").unwrap();
         let request = String::from_utf8_lossy(&handle.join().unwrap()).to_string();
         assert!(request.contains("name=\"language\"\r\n\r\nrussian"), "{request}");
-        assert!(request.contains("name=\"response_format\"\r\n\r\njson"));
+        assert!(request.contains("name=\"response_format\"\r\n\r\nverbose_json"));
+    }
+
+    #[test]
+    fn the_prompt_goes_with_the_audio() {
+        let (url, handle) = one_reply(200, "{\"text\":\" more\"}");
+        transcribe(&url, None, &std::sync::OnceLock::new(), Some("said before"), b"x").unwrap();
+        let request = String::from_utf8_lossy(&handle.join().unwrap()).to_string();
+        assert!(request.contains("name=\"prompt\"\r\n\r\nsaid before"), "{request}");
+    }
+
+    #[test]
+    fn the_tokens_join_into_timed_words() {
+        // AGL-169, D3: whisper-server 1.9.5's answer for jfk.wav, cut;
+        // a token without a leading space belongs to the word before.
+        let json: serde_json::Value = serde_json::from_str(
+            r#"{"text":" And so, my fellow","segments":[
+                {"words":[{"word":" And","start":0.32,"end":0.37},{"word":" so","start":0.37,"end":0.53},
+                          {"word":",","start":0.69,"end":0.86}]},
+                {"words":[{"word":" my","start":0.86,"end":1.11},{"word":" fel","start":1.11,"end":1.5},
+                          {"word":"low","start":1.5,"end":1.85}]}]}"#,
+        )
+        .unwrap();
+        let word = |text: &str, start_ms, end_ms| Word { text: text.into(), start_ms, end_ms };
+        assert_eq!(
+            words_of(&json),
+            [word("And", 320, 370), word("so,", 370, 860), word("my", 860, 1110), word("fellow", 1110, 1850)]
+        );
+        // A token without its times: no words at all, not half of them.
+        let json: serde_json::Value =
+            serde_json::from_str(r#"{"segments":[{"words":[{"word":" a","start":0.1,"end":0.2},{"word":" b"}]}]}"#).unwrap();
+        assert!(words_of(&json).is_empty());
     }
 
     #[test]

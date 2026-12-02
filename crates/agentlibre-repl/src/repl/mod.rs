@@ -31,7 +31,6 @@ use std::time::Duration;
 
 use dock::{Dock, PanelKey, SendMode};
 use editor::{Editor, MenuItem, Outcome, save_history};
-use agentlibre_surface::dictation::DraftEngine;
 use voice::{Sender, VoiceInput};
 use term::{Key, Parser, RawGuard};
 use card::{notice_lines, user_lines};
@@ -1402,21 +1401,11 @@ pub fn run(setup: Setup) -> Result<End, Error> {
     // What the session holds, and what its turn is writing when it is
     // another client's (AGL-126, D10).
     let (events, transitions, writing) = remote.past()?;
-    // The live draft engine of the dictation (AGL-122, D5), when the daemon
-    // has a draft server set: it transcribes the chunks there (AGL-127, D4).
-    let draft: Option<Arc<dyn DraftEngine>> = opened.drafts.then(|| {
-        Arc::new(agentlibre_surface::dictation::RemoteDraft {
-            paths: paths.clone(),
-            session: opened.session.id.clone(),
-            lang,
-        }) as Arc<dyn DraftEngine>
-    });
     let voice = Arc::new(VoiceInput::new(
         dock.clone(),
         dictation,
         Box::new(agentlibre_surface::record::start),
-        Box::new(|limit| agentlibre_surface::record::start_chunked(limit, agentlibre_surface::record::Vad::default())),
-        draft,
+        Box::new(agentlibre_surface::record::start_live),
         repl.max_record_seconds,
         lang,
         theme.clone(),
@@ -2069,20 +2058,8 @@ mod tests {
         text: Mutex<String>,
         /// While true the transcription waits.
         hold: std::sync::atomic::AtomicBool,
-        /// The chunks the fake recording still owes the draft (AGL-122).
-        chunks: std::sync::atomic::AtomicUsize,
-        drafts: std::sync::atomic::AtomicUsize,
-        /// The pieces the fake recording still owes the final pass (D12).
-        finals: std::sync::atomic::AtomicUsize,
-    }
-
-    /// The draft engine of the tests: every chunk becomes its number.
-    struct FakeDraft(Arc<Fake>);
-
-    impl agentlibre_surface::dictation::DraftEngine for FakeDraft {
-        fn transcribe(&self, _wav: &[u8]) -> Result<String, agentlibre_surface::Error> {
-            Ok(format!("draft{}", self.0.drafts.fetch_add(1, Ordering::SeqCst) + 1))
-        }
+        /// The recording is live, a second of voice (AGL-169, D5).
+        live: std::sync::atomic::AtomicBool,
     }
 
     impl Fake {
@@ -2099,28 +2076,24 @@ mod tests {
         }
         fn stop(self: Box<Self>) -> Result<Vec<u8>, agentlibre_surface::Error> {
             self.0.log.lock().unwrap().push("stop".into());
+            if self.0.live.load(Ordering::SeqCst) {
+                // A second of voice, for the end of a live hearing.
+                let loud: Vec<i16> = (0..16000).map(|i| if i / 32 % 2 == 0 { 6000 } else { -6000 }).collect();
+                return Ok(agentlibre_surface::record::wav16k(&loud));
+            }
             Ok(b"WAV".to_vec())
         }
         fn cancel(self: Box<Self>) {
             self.0.log.lock().unwrap().push("cancel".into());
         }
-        fn poll_chunk(&mut self) -> Option<(Vec<u8>, u64)> {
-            // A chunk per call, as many as the test owed (AGL-122).
-            let left = self.0.chunks.load(Ordering::SeqCst);
-            if left == 0 {
-                return None;
-            }
-            self.0.chunks.store(left - 1, Ordering::SeqCst);
-            Some((vec![0u8; 45], 1200))
+        fn pull(&mut self) -> Option<u64> {
+            self.0.live.load(Ordering::SeqCst).then_some(1000)
         }
-        fn take_final(&mut self) -> Option<(Vec<u8>, u64)> {
-            // A finished piece per call, as many as the test owed (D12).
-            let left = self.0.finals.load(Ordering::SeqCst);
-            if left == 0 {
-                return None;
-            }
-            self.0.finals.store(left - 1, Ordering::SeqCst);
-            Some((vec![0u8; 45], 8000))
+        fn voiced_from(&self, from_ms: u64) -> Option<u64> {
+            (from_ms < 1000).then_some(from_ms)
+        }
+        fn audio_from(&self, from_ms: u64) -> Vec<u8> {
+            agentlibre_surface::record::wav16k(&vec![0; (1000 - from_ms.min(1000)) as usize * 16])
         }
     }
 
@@ -2149,7 +2122,7 @@ mod tests {
             wav: &[u8],
             _prompt: Option<&str>,
             _: &mut dyn FnMut(&str),
-        ) -> Result<String, agentlibre_surface::Error> {
+        ) -> Result<agentlibre_surface::dictation::Heard, agentlibre_surface::Error> {
             while self.0.hold.load(Ordering::SeqCst) {
                 thread::sleep(std::time::Duration::from_millis(5));
             }
@@ -2158,7 +2131,18 @@ mod tests {
                 .lock()
                 .unwrap()
                 .push(format!("transcribe {} bytes", wav.len()));
-            Ok(self.0.text.lock().unwrap().clone())
+            // Whisper's words, one per 400 ms.
+            let text = self.0.text.lock().unwrap().clone();
+            let words = text
+                .split_whitespace()
+                .enumerate()
+                .map(|(n, word)| agentlibre_proto::Word {
+                    text: word.into(),
+                    start_ms: n as u32 * 400,
+                    end_ms: n as u32 * 400 + 300,
+                })
+                .collect();
+            Ok(agentlibre_surface::dictation::Heard { text, words })
         }
     }
 
@@ -2214,7 +2198,6 @@ mod tests {
                     Ok(Box::new(FakeRecording(fake.clone())))
                 })
             },
-            Some(Arc::new(FakeDraft(fake.clone()))),
             60,
             Lang::En,
             Theme::plain(),
@@ -2504,34 +2487,20 @@ mod tests {
     }
 
     #[test]
-    fn the_draft_grows_in_place_while_the_human_speaks() {
-        // AGL-122, D7: chunk texts join into one block, not notice
-        // line after notice line; the block goes when the final pass
-        // starts.
+    fn whisper_hears_while_the_human_speaks_and_the_rest_at_the_end() {
+        // AGL-169, D5, D6: the live text stands over the dock while the
+        // human speaks; at the end the rest is heard once and sent.
         let f = fixture();
-        f.fake.chunks.store(2, Ordering::SeqCst);
+        f.fake.live.store(true, Ordering::SeqCst);
         f.input.key(Key::Ctrl('r'));
-        // Which windows survive the clock is timing; that their text
-        // stands as one dim block and then leaves is not (D10).
-        eventually("the draft", || f.output().contains("draft"));
+        eventually("the live text", || f.output().contains("hello world"));
+        assert!(f.fake.log().contains(&"transcribe 32044 bytes".to_string()), "{:?}", f.fake.log());
         f.input.key(Key::Ctrl('r'));
         eventually("the send", || f.inner().texts() == ["hello world"]);
-        // The final pass took the stage: no draft rows stand under it.
-        assert!(!f.output().rsplit("hello world").next().unwrap().contains("draft1"));
-    }
-
-    #[test]
-    fn a_confirmed_piece_replaces_the_draft() {
-        // AGL-122, D12: whisper's text of a finished piece stands in
-        // the block in place of the draft words it covers, while the
-        // human still speaks.
-        let f = fixture();
-        f.fake.chunks.store(2, Ordering::SeqCst);
-        f.fake.finals.store(1, Ordering::SeqCst);
-        f.input.key(Key::Ctrl('r'));
-        eventually("the confirmed text", || f.output().contains("hello world"));
-        f.input.key(Key::Ctrl('r'));
-        eventually("the send", || f.inner().texts() == ["hello world"]);
+        // The end heard the second of voice from its start, not the whole
+        // again as one pass.
+        let log = f.fake.log();
+        assert_eq!(log.iter().filter(|line| line.starts_with("transcribe")).count(), 2, "{log:?}");
     }
 
     #[test]

@@ -91,15 +91,15 @@ pub enum Request {
         session: String,
         reason: EndReason,
     },
-    /// An audio's text (D15), by the whisper, or the draft server when
-    /// `draft`, of the session `session` (AGL-136, D1).
+    /// An audio's text (D15), by the whisper of the session `session`
+    /// (AGL-136, D1).
     Transcribe {
         session: String,
         audio: Attached,
-        /// A chunk of a live dictation, for the draft server of the
-        /// session's whisper (AGL-127, D4); not the final pass.
-        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-        draft: bool,
+        /// The tail of the text heard before the audio, when it is the
+        /// rest of a live dictation (AGL-169, D5).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        prompt: Option<String>,
     },
     /// The answer to a plane's question (D11); `None`, no answer.
     Answer { question: u64, answer: Option<String> },
@@ -222,7 +222,13 @@ pub enum Reply {
     Ok,
     Opened(Opened),
     Sessions { sessions: Vec<SessionInfo> },
-    Transcribed { text: String },
+    /// The audio's text and, when whisper heard it, its words with their
+    /// times within the audio (AGL-169, D3).
+    Transcribed {
+        text: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        words: Vec<Word>,
+    },
     /// What a flow verb answered (AGL-118, D2, D7), of the plane named (AGL-121,
     /// D39): `Text`, and its wire tag `text`.
     Text { plane: String, said: Text },
@@ -295,11 +301,15 @@ pub struct Opened {
     /// The server's context, when it answered at the start.
     pub context: Option<usize>,
     pub reasoning: Option<String>,
-    /// Whether a draft server is set for the live dictation (AGL-122, D9;
-    /// AGL-127, D4): the daemon runs it, and a `transcribe` with `draft`
-    /// asks it.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub drafts: bool,
+}
+
+/// A word whisper heard, from `start_ms` to `end_ms` of the audio sent
+/// (AGL-169, D3).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Word {
+    pub text: String,
+    pub start_ms: u32,
+    pub end_ms: u32,
 }
 
 /// A session the daemon holds.
