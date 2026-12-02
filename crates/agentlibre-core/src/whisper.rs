@@ -31,6 +31,9 @@ pub enum Error {
     NotSet { user_path: PathBuf, project_path: PathBuf },
     /// The whisper server answered an error or nothing.
     Transcribe { url: String, detail: String },
+    /// An audio too long to be transcribed into the conversation
+    /// (AGL-170, D4): its length in seconds.
+    TooLong { seconds: u64 },
 }
 
 impl Error {
@@ -45,6 +48,9 @@ impl Error {
             ),
             Self::Transcribe { url, detail } => {
                 tr!(lang, TRANSCRIBE, url = url, detail = detail)
+            }
+            Self::TooLong { seconds } => {
+                tr!(lang, TOO_LONG, minutes = seconds.div_ceil(60), most = LONGEST_HEARD / 60)
             }
         }
     }
@@ -61,6 +67,17 @@ const TRANSCRIBE: Msg = Msg {
     en: "the whisper server at {url} could not transcribe: {detail}",
     uk: "whisper-сервер за {url} не зміг розпізнати: {detail}",
 };
+
+/// `Error::TooLong`: read by the model, in a tool's result or in place of a
+/// transcript (AGL-170, D4).
+const TOO_LONG: Msg = Msg {
+    en: "the audio is {minutes} min long, over {most}: transcribe it into a file with the `transcribe` tool",
+    uk: "аудіо триває {minutes} хв, понад {most}: розпізнай його у файл інструментом `transcribe`",
+};
+
+/// The longest audio transcribed into the conversation, in seconds
+/// (AGL-170, D4).
+pub const LONGEST_HEARD: u64 = 600;
 
 /// The name every unit of a whisper server starts with (D22).
 pub const UNIT_PREFIX: &str = "agentLIBRE-whisper-server";
@@ -210,11 +227,19 @@ pub fn ensure(
 }
 
 /// What whisper heard in an audio: its text and, when the server timed
-/// them, its words (AGL-169, D3).
+/// them, its words (AGL-169, D3) and its phrases (AGL-170, D2).
 #[derive(Debug, Default, PartialEq)]
 pub struct Heard {
     pub text: String,
     pub words: Vec<Word>,
+    pub segments: Vec<Segment>,
+}
+
+/// A phrase whisper heard, from `start_ms` of the audio (AGL-170, D2).
+#[derive(Debug, Default, PartialEq)]
+pub struct Segment {
+    pub start_ms: u32,
+    pub text: String,
 }
 
 /// What `wav` (16 kHz mono) says, by the whisper server at `url`.
@@ -292,7 +317,22 @@ pub fn transcribe(
         .as_str()
         .map(|text| text.split_whitespace().collect::<Vec<_>>().join(" "))
         .ok_or_else(|| fail("no `text` in the reply".into()))?;
-    Ok(Heard { text, words: words_of(&json) })
+    Ok(Heard { text, words: words_of(&json), segments: segments_of(&json) })
+}
+
+/// The phrases of a `verbose_json` answer (AGL-170, D2): each segment's
+/// text, trimmed, from its start; the empty ones left out.
+fn segments_of(json: &serde_json::Value) -> Vec<Segment> {
+    json["segments"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|segment| {
+            let text = segment["text"].as_str()?.split_whitespace().collect::<Vec<_>>().join(" ");
+            let start = segment["start"].as_f64().unwrap_or(0.0);
+            (!text.is_empty()).then(|| Segment { start_ms: (start * 1000.0).round().max(0.0) as u32, text })
+        })
+        .collect()
 }
 
 /// The timed words of a `verbose_json` answer (AGL-169, D3): whisper's
@@ -424,7 +464,7 @@ impl Voice {
         say: &mut dyn FnMut(&str),
     ) -> Result<Heard, error::Error> {
         if let (Route::Model, Some((model, _))) = (self.route()?, &self.model) {
-            return Ok(Heard { text: model.transcribe(wav)?, words: Vec::new() });
+            return Ok(Heard { text: model.transcribe(wav)?, ..Heard::default() });
         }
         let server = self.server()?;
         ensure(&server, &self.models, self.path_var.clone(), say, self.lang)?;
@@ -433,13 +473,25 @@ impl Voice {
 }
 
 impl Transcriber for Autostart {
+    /// An audio over `LONGEST_HEARD` is `TooLong`, whisper not asked
+    /// (AGL-170, D4).
     fn transcribe(&self, source: &Source, say: &mut dyn FnMut(&str)) -> Result<String, error::Error> {
+        let wav = media::audio_to_wav(&source.bytes)?;
+        let seconds = agentlibre_common::media::samples_of(&wav).len() as u64 / 16000;
+        if seconds > LONGEST_HEARD {
+            return Err(error::Error::Whisper(Error::TooLong { seconds }));
+        }
         let server = WhisperServer::of(&self.project, &self.whisper, &self.user_path)?;
         ensure(&server, &self.models, self.path_var.clone(), say, self.lang)?;
         say(&tr!(self.lang, m::TRANSCRIBING, name = source.name));
-        let wav = media::audio_to_wav(&source.bytes)?;
         transcribe(&server.url, server.private_ca.as_deref(), &server.heard, None, &wav)
             .map(|heard| heard.text)
+    }
+
+    fn hear(&self, wav: &[u8], prompt: Option<&str>) -> Result<Heard, error::Error> {
+        let server = WhisperServer::of(&self.project, &self.whisper, &self.user_path)?;
+        ensure(&server, &self.models, self.path_var.clone(), &mut |_| {}, self.lang)?;
+        transcribe(&server.url, server.private_ca.as_deref(), &server.heard, prompt, wav)
     }
 }
 
@@ -580,7 +632,7 @@ mod tests {
         assert_eq!(voice.route().unwrap(), Route::Model);
         assert!(voice.ready().is_ok());
         assert!(voice.warm_up(&mut |_| {}).is_ok());
-        assert_eq!(voice.transcribe(b"RIFF", None, &mut |_| {}).unwrap(), Heard { text: "words".into(), words: Vec::new() });
+        assert_eq!(voice.transcribe(b"RIFF", None, &mut |_| {}).unwrap(), Heard { text: "words".into(), ..Heard::default() });
         let request = kept.lock().unwrap().clone();
         assert!(request.starts_with("POST /v1/chat/completions"), "{request}");
         assert!(request.contains("input_audio") && request.contains(&crate::media::base64(b"RIFF")));
@@ -727,6 +779,22 @@ mod tests {
         transcribe(&url, None, &std::sync::OnceLock::new(), Some("said before"), b"x").unwrap();
         let request = String::from_utf8_lossy(&handle.join().unwrap()).to_string();
         assert!(request.contains("name=\"prompt\"\r\n\r\nsaid before"), "{request}");
+    }
+
+    #[test]
+    fn the_segments_are_the_phrases_with_their_starts() {
+        // AGL-170, D2.
+        let json: serde_json::Value = serde_json::from_str(
+            r#"{"segments":[{"text":" And so,\n my fellow","start":0.32},{"text":"  ","start":2.0},{"text":" ask not","start":3.49}]}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            segments_of(&json),
+            [
+                Segment { start_ms: 320, text: "And so, my fellow".into() },
+                Segment { start_ms: 3490, text: "ask not".into() },
+            ]
+        );
     }
 
     #[test]

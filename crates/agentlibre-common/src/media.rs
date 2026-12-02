@@ -171,6 +171,43 @@ impl Pending {
     }
 }
 
+/// A 16 kHz mono WAV of `samples`.
+pub fn wav16k(samples: &[i16]) -> Vec<u8> {
+    let data = samples.len() * 2;
+    let mut out = Vec::with_capacity(44 + data);
+    out.extend_from_slice(b"RIFF");
+    out.extend_from_slice(&((36 + data) as u32).to_le_bytes());
+    out.extend_from_slice(b"WAVEfmt ");
+    out.extend_from_slice(&16u32.to_le_bytes());
+    out.extend_from_slice(&1u16.to_le_bytes());
+    out.extend_from_slice(&1u16.to_le_bytes());
+    out.extend_from_slice(&16000u32.to_le_bytes());
+    out.extend_from_slice(&32000u32.to_le_bytes());
+    out.extend_from_slice(&2u16.to_le_bytes());
+    out.extend_from_slice(&16u16.to_le_bytes());
+    out.extend_from_slice(b"data");
+    out.extend_from_slice(&(data as u32).to_le_bytes());
+    for sample in samples {
+        out.extend_from_slice(&sample.to_le_bytes());
+    }
+    out
+}
+
+/// The samples of a 16 kHz mono 16-bit WAV: those of its `data` chunk.
+pub fn samples_of(wav: &[u8]) -> Vec<i16> {
+    let mut at = 12;
+    while at + 8 <= wav.len() {
+        let size = u32::from_le_bytes([wav[at + 4], wav[at + 5], wav[at + 6], wav[at + 7]]) as usize;
+        let body = at + 8;
+        if &wav[at..at + 4] == b"data" {
+            let end = body.saturating_add(size).min(wav.len());
+            return wav[body..end].as_chunks::<2>().0.iter().map(|b| i16::from_le_bytes(*b)).collect();
+        }
+        at = body.saturating_add(size + size % 2);
+    }
+    Vec::new()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

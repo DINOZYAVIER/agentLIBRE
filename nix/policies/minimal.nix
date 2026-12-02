@@ -11,6 +11,7 @@
       bash = { };
       edit = { };
       view = { };
+      transcribe = { };
       search = { };
       memory = { };
       flow = { };

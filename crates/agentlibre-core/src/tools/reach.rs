@@ -127,6 +127,7 @@ pub fn run(call: &ToolCall, text: Option<&str>, reach: &mut Reach<'_>) -> Ran {
     };
     let (result, write) = match call.name.as_str() {
         "view" => (view(call, reach), None),
+        "transcribe" => (super::transcribe::tool(call, reach.workspace, reach.whisper), None),
         "search" => {
             let mut result = search(call, reach.search);
             // The service's reply is cut like any tool's output (AGL-049).
@@ -244,6 +245,10 @@ fn view(call: &ToolCall, reach: &mut Reach<'_>) -> ToolResult {
             Ok(true) => None,
             Ok(false) => match reach.whisper.transcribe(&source, &mut |_| {}) {
                 Ok(text) => Some(text),
+                // A long one goes to `transcribe` (AGL-170, D4).
+                Err(error @ crate::error::Error::Whisper(crate::whisper::Error::TooLong { .. })) => {
+                    return fail(format!("{}: {}", path.display(), error.message(Lang::En)));
+                }
                 Err(error) => return fail(error.message(Lang::En)),
             },
             Err(error) => return fail(error.message(Lang::En)),

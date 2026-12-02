@@ -19,6 +19,7 @@ pub mod memory;
 mod output;
 mod reach;
 pub mod spec;
+mod transcribe;
 
 use output::Capture;
 pub use output::{Output, limited, shown};

@@ -593,6 +593,9 @@ impl crate::attach::Transcriber for NoWhisper {
     fn transcribe(&self, _: &agentlibre_common::media::Source, _: &mut dyn FnMut(&str)) -> Result<String, Error> {
         Err(crate::engine::error::Error::EngineNotFound { engine: "whisper-server".into() }.into())
     }
+    fn hear(&self, _: &[u8], _: Option<&str>) -> Result<crate::whisper::Heard, Error> {
+        Err(crate::engine::error::Error::EngineNotFound { engine: "whisper-server".into() }.into())
+    }
 }
 
 fn kinds(session: &Session) -> Vec<&'static str> {
@@ -1912,6 +1915,9 @@ fn view_of_an_audio_is_transcribed_when_the_model_does_not_hear() {
     impl crate::attach::Transcriber for Words {
         fn transcribe(&self, _: &agentlibre_common::media::Source, _: &mut dyn FnMut(&str)) -> Result<String, Error> {
             Ok("good morning".into())
+        }
+        fn hear(&self, _: &[u8], _: Option<&str>) -> Result<crate::whisper::Heard, Error> {
+            unreachable!()
         }
     }
     let dir = TempDir::new();

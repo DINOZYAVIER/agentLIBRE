@@ -232,7 +232,7 @@ pub fn call_summary(call: &ToolCall) -> String {
 
 /// The built-in tools, in the order the prompt and the grammar list them
 /// (AGL-067, D11).
-pub const SPECS: [Spec; 8] = [
+pub const SPECS: [Spec; 9] = [
     Spec {
         name: "bash",
         description: Cow::Borrowed("Run a shell command with `bash -c` in the workspace and return its \
@@ -433,6 +433,17 @@ pub const SPECS: [Spec; 8] = [
                       screenshot you made. It enters the conversation as a placeholder like \
                       [Image#1] and you see it (or read what is said in it) in your next \
                       step."),
+        params: &[ParamSpec::text("path", true, None)],
+        outcomes: OK_FAIL,
+        summary: file,
+    },
+    Spec {
+        name: "transcribe",
+        description: Cow::Borrowed("Transcribe a long audio file (a talk, a meeting) into \
+                      `<name>.transcript.md` beside it, one `[hh:mm:ss] text` line per \
+                      phrase; it answers the file's path, the audio's length and the \
+                      lines. Read the parts you need from the file. An hour takes some \
+                      minutes. For an audio under 10 minutes `view` is enough."),
         params: &[ParamSpec::text("path", true, None)],
         outcomes: OK_FAIL,
         summary: file,

@@ -10,7 +10,12 @@ use crate::session::Session;
 
 /// Turns an audio into text (D22).
 pub trait Transcriber {
+    /// The text of an audio to go into the conversation; one too long is
+    /// `whisper::Error::TooLong` (AGL-170, D4).
     fn transcribe(&self, source: &Source, say: &mut dyn FnMut(&str)) -> Result<String, Error>;
+    /// What a 16 kHz mono WAV says, by the session's whisper, `prompt` the
+    /// text before it: a piece of a long transcription (AGL-170, D3).
+    fn hear(&self, wav: &[u8], prompt: Option<&str>) -> Result<crate::whisper::Heard, Error>;
 }
 
 /// The media of each kind the session holds, in the order of [`Kind::ALL`].
@@ -46,7 +51,14 @@ pub fn store(
             if hears == Some(true) {
                 None
             } else {
-                Some(whisper.transcribe(&item.source, say)?)
+                // A long one is kept with the advice in place of its text
+                // (AGL-170, D4).
+                match whisper.transcribe(&item.source, say) {
+                    Err(Error::Whisper(too_long @ crate::whisper::Error::TooLong { .. })) => {
+                        Some(format!("[{}]", too_long.message(agentlibre_common::i18n::Lang::En)))
+                    }
+                    text => Some(text?),
+                }
             }
         } else {
             None
@@ -103,6 +115,9 @@ mod tests {
             say(&format!("heard {}", source.name));
             self.0.borrow_mut().push(source.name.clone());
             Ok(format!("words of {}", source.name))
+        }
+        fn hear(&self, _: &[u8], _: Option<&str>) -> Result<crate::whisper::Heard, Error> {
+            unreachable!("no piece is heard in these tests")
         }
     }
 
@@ -168,6 +183,29 @@ mod tests {
     }
 
     #[test]
+    fn a_long_audio_is_kept_with_the_advice_in_place_of_its_text() {
+        // AGL-170, D4.
+        struct Long;
+        impl Transcriber for Long {
+            fn transcribe(&self, _: &Source, _: &mut dyn FnMut(&str)) -> Result<String, Error> {
+                Err(Error::Whisper(crate::whisper::Error::TooLong { seconds: 3_700 }))
+            }
+            fn hear(&self, _: &[u8], _: Option<&str>) -> Result<crate::whisper::Heard, Error> {
+                unreachable!()
+            }
+        }
+        let dir = TempDir::new();
+        let mut session = session(&dir);
+        let mut pending = Vec::new();
+        add(&session, &mut pending, source(Kind::Audio, "talk.mp3"));
+        store(&mut session, pending, "[Audio#1]", &Ears(false), &Long, &mut |_| {}).unwrap();
+        assert_eq!(
+            session.media()[0].transcript.as_deref(),
+            Some("[the audio is 62 min long, over 10: transcribe it into a file with the `transcribe` tool]")
+        );
+    }
+
+    #[test]
     fn a_failed_transcription_stores_nothing_for_that_audio() {
         struct Fails;
         impl Transcriber for Fails {
@@ -176,6 +214,9 @@ mod tests {
                     engine: "whisper-server".into(),
                 }
                 .into())
+            }
+            fn hear(&self, _: &[u8], _: Option<&str>) -> Result<crate::whisper::Heard, Error> {
+                unreachable!()
             }
         }
         let dir = TempDir::new();
