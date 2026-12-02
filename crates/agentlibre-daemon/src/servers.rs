@@ -131,6 +131,34 @@ impl Daemon {
         }
     }
 
+    /// The loaded session `id` goes from the daemon (AGL-125, D6); its file
+    /// is its record. Its plane stops following it, a wake that waited for
+    /// its turn gives the gate back (D58), and an engine it launched waits
+    /// in `engines` for whoever uses its url, or for `unload` to stop it.
+    pub(super) fn drop_loaded(&self, state: &mut State, id: &str) {
+        if let Some(dir) = state.plane_of(id).map(|plane| plane.file.dir.clone()) {
+            state.follow(&dir, id, false);
+        }
+        // Its commands dropped, the run's thread ends.
+        let Some(entry) = state.sessions.remove(id) else { return };
+        // A wake whose session died before its turn ended gives its gate
+        // back with it (D58), or no plane's flows would ever turn again.
+        let stale: Vec<(PathBuf, String)> = state
+            .flow_wakes
+            .iter()
+            .filter(|(_, session)| session.as_str() == id)
+            .map(|(pair, _)| pair.clone())
+            .collect();
+        for pair in stale {
+            state.flow_wakes.remove(&pair);
+            self.flow_gate.release();
+        }
+        let url = entry.opened.server_url.clone();
+        if let Some(engine) = entry.engine.lock().unwrap_or_else(|e| e.into_inner()).take() {
+            state.engines.push((url, engine, entry.project_dir.clone()));
+        }
+    }
+
     /// The sessions that nobody holds and that have had nothing to do for
     /// their `session_idle` are unloaded (AGL-125, D6); their files are their
     /// record.
@@ -148,28 +176,7 @@ impl Daemon {
             return;
         }
         for id in idle {
-            if let Some(dir) = state.plane_of(&id).map(|plane| plane.file.dir.clone()) {
-                state.follow(&dir, &id, false);
-            }
-            // Its commands dropped, the run's thread ends.
-            let entry = state.sessions.remove(&id).expect("the entry");
-            // A wake whose session died before its turn ended gives
-            // its gate back with it (D58), or no plane's flows would
-            // ever turn again.
-            let stale: Vec<(PathBuf, String)> = state
-                .flow_wakes
-                .iter()
-                .filter(|(_, session)| **session == id)
-                .map(|(pair, _)| pair.clone())
-                .collect();
-            for pair in stale {
-                state.flow_wakes.remove(&pair);
-                self.flow_gate.release();
-            }
-            let url = entry.opened.server_url.clone();
-            if let Some(engine) = entry.engine.lock().unwrap_or_else(|e| e.into_inner()).take() {
-                state.engines.push((url, engine, entry.project_dir.clone()));
-            }
+            self.drop_loaded(&mut state, &id);
         }
         // An engine no plane uses any more is stopped (D16).
         let used: HashSet<String> = state
