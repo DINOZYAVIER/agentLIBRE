@@ -56,6 +56,13 @@ struct LastSession: Codable, Equatable {
         title = info.name ?? info.id
     }
 
+    init(_ past: PastSession) {
+        id = past.id
+        workspace = past.workspace
+        plane = past.plane
+        title = past.name ?? past.first
+    }
+
     var open: Open { Open(dir: workspace, plane: plane, resume: id) }
 
     private static let key = "lastSession"

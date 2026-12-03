@@ -1,5 +1,6 @@
-// The sessions the daemon holds (AGL-083, D14): one opened, with
-// `open` and `resume` (D9).
+// The sessions the daemon holds, and the past ones (AGL-083, D14; AGL-173,
+// D7, D8): one opened, with `open` and `resume` (D9); a session that runs
+// is marked.
 
 import AglKit
 import SwiftUI
@@ -29,9 +30,26 @@ struct SessionsView: View {
                     }
                     .foregroundStyle(.primary)
                 }
+            } header: {
+                Text("Open")
             } footer: {
                 if model.sessions.isEmpty && model.status == .online {
                     Text("No session is open on the computer.")
+                }
+            }
+            if !model.past.isEmpty {
+                Section("Past") {
+                    ForEach(model.past) { past in
+                        Button {
+                            Task {
+                                await model.open(past)
+                                if model.session?.id == past.id { opened = past.id }
+                            }
+                        } label: {
+                            PastRow(past: past)
+                        }
+                        .foregroundStyle(.primary)
+                    }
                 }
             }
         }
@@ -72,6 +90,7 @@ struct SessionRow: View {
                 Text(info.name ?? info.id).font(.headline)
                 if info.busy {
                     ProgressView().controlSize(.small)
+                    Text("running").font(.caption).foregroundStyle(.orange)
                 }
             }
             Text(info.workspace)
@@ -82,6 +101,26 @@ struct SessionRow: View {
             HStack(spacing: 8) {
                 Text(info.function)
                 if let plane = info.plane { Text(plane) }
+            }
+            .font(.caption2)
+            .foregroundStyle(.secondary)
+        }
+    }
+}
+
+struct PastRow: View {
+    let past: PastSession
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(past.name ?? past.first).font(.headline).lineLimit(1)
+            if past.name != nil {
+                Text(past.first).font(.caption).lineLimit(1)
+            }
+            HStack(spacing: 8) {
+                Text(past.time)
+                if let plane = past.plane { Text(plane) }
+                Text(past.workspace).lineLimit(1).truncationMode(.head)
             }
             .font(.caption2)
             .foregroundStyle(.secondary)
