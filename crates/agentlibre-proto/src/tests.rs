@@ -290,6 +290,21 @@ fn a_line_over_the_limit_is_read_to_its_newline_and_dropped() {
 }
 
 #[test]
+fn a_long_line_past_the_limit_keeps_reading_to_its_newline() {
+    // AGL-174: a too-long line far past the reader's window must still be
+    // consumed to its newline — the old read spun on the window forever,
+    // the daemon burned a core and the writer hung.
+    let mut data = Vec::new();
+    data.extend_from_slice(b"x".repeat(200_000).as_slice());
+    data.push(b'\n');
+    data.extend_from_slice(b"{\"request\":\"sessions\"}\n");
+    let mut lines = Lines::with_limit(std::io::BufReader::new(std::io::Cursor::new(&data)), 1024);
+    assert!(matches!(lines.read::<Request>().unwrap(), Read::TooLong));
+    assert!(matches!(lines.read::<Request>().unwrap(), Read::Message(_)));
+    assert!(matches!(lines.read::<Request>().unwrap(), Read::End));
+}
+
+#[test]
 fn a_limit_of_none_reads_what_it_likes() {
     let line = format!("{}\n", "x".repeat(1000));
     let mut lines = Lines::new(line.as_bytes());

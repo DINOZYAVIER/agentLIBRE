@@ -16,15 +16,23 @@ use crate::tr;
 pub enum Error {
     /// A file to attach that is not an image, a video or an audio.
     Kind { path: PathBuf },
+    /// A file to attach larger than [`LARGEST_FILE`]: it could never
+    /// reach the daemon, whose line takes only [`proto::LINE_LIMIT`].
+    TooLarge { path: PathBuf, max_mb: usize },
     /// `ffmpeg` or `ffprobe` cannot be run or failed.
     Ffmpeg { detail: String },
 }
+
+/// The largest file to attach: its base64, the message around it and a
+/// margin stay under the daemon's line (AGL-174, D2).
+pub const LARGEST_FILE: usize = 20 << 20;
 
 impl Error {
     /// The message of `self` in `lang`.
     pub fn message(&self, lang: Lang) -> String {
         match self {
             Self::Kind { path } => tr!(lang, KIND, path = path.display()),
+            Self::TooLarge { path, max_mb } => tr!(lang, TOO_LARGE, path = path.display(), max_mb = max_mb),
             Self::Ffmpeg { detail } => tr!(lang, FFMPEG, detail = detail),
         }
     }
@@ -34,6 +42,12 @@ impl Error {
 const KIND: Msg = Msg {
     en: "{path} is not an image, a video or an audio",
     uk: "{path} не є зображенням, відео чи аудіо",
+};
+
+/// `Error::TooLarge`.
+const TOO_LARGE: Msg = Msg {
+    en: "{path} is larger than {max_mb} MB: too big for a message; transcribe a long audio instead",
+    uk: "{path} більший за {max_mb} МБ: надто великий для одного повідомлення, обреж або вкажи на файл",
 };
 
 /// `Error::Ffmpeg`.

@@ -753,7 +753,17 @@ fn build(out: &Arc<Client>, state: State) -> Ui {
         Ok(source) => {
             let name = source.name.clone();
             let mut placeholder = String::new();
-            pending.update(|pending| placeholder = attach::add_counted(&counts.get(), pending, source));
+            let mut failure = None;
+            pending.update(|pending| {
+                match attach::add_counted(&counts.get(), pending, source) {
+                    Ok(p) => placeholder = p,
+                    Err(error) => failure = Some(error.message(lang)),
+                }
+            });
+            if let Some(message) = failure {
+                chat.update(|chat| chat.note(&message, Role::StatusFailure));
+                return;
+            }
             let line = tr!(lang, m::ATTACHED, placeholder = placeholder, name = name);
             chat.update(|chat| chat.note(&line, Role::Muted));
             prompt.update(|prompt| {
@@ -1310,7 +1320,17 @@ fn build(out: &Arc<Client>, state: State) -> Ui {
                     ext,
                 };
                 let mut placeholder = String::new();
-                pending.update(|pending| placeholder = attach::add_counted(&counts.get(), pending, source));
+                let mut failure = None;
+                pending.update(|pending| {
+                    match attach::add_counted(&counts.get(), pending, source) {
+                        Ok(p) => placeholder = p,
+                        Err(error) => failure = Some(error.message(lang)),
+                    }
+                });
+                if let Some(message) = failure {
+                    chat.update(|chat| chat.note(&message, Role::StatusFailure));
+                    return;
+                }
                 prompt.update(|prompt| {
                     prompt.push_str(&placeholder);
                     prompt.push(' ');

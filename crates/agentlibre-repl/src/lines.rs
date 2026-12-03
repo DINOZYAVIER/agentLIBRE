@@ -168,14 +168,17 @@ pub fn run(setup: Setup) -> Result<ExitCode, Error> {
                         match Source::from_file(std::path::Path::new(path)) {
                             Ok(source) => {
                                 let name = source.name.clone();
-                                let placeholder =
-                                    attach::add_counted(&session.media, &mut pending, source);
-                                let text =
-                                    tr!(lang, m::ATTACHED, placeholder = placeholder, name = name)
-                                        .to_string();
-                                eprintln!("{text}");
-                                said.output.push(text);
-                                placeholders.push(placeholder);
+                                match attach::add_counted(&session.media, &mut pending, source) {
+                                    Ok(placeholder) => {
+                                        let text =
+                                            tr!(lang, m::ATTACHED, placeholder = placeholder, name = name)
+                                                .to_string();
+                                        eprintln!("{text}");
+                                        said.output.push(text);
+                                        placeholders.push(placeholder);
+                                    }
+                                    Err(error) => said.fail(format!("agl: {}", error.message(lang))),
+                                }
                             }
                             Err(error) => said.fail(format!("agl: {}", error.message(lang))),
                         }

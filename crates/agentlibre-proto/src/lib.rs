@@ -480,8 +480,24 @@ impl<R: BufRead> Lines<R> {
                     if chunk.is_empty() {
                         break;
                     }
+                    let nl = chunk.iter().position(|b| *b == b'\n');
+                    if over {
+                        // Past the limit: consume whole chunks to the newline,
+                        // storing nothing — the read must keep moving (AGL-174).
+                        match nl {
+                            Some(n) => {
+                                self.reader.consume(n + 1);
+                                break;
+                            }
+                            None => {
+                                let len = chunk.len();
+                                self.reader.consume(len);
+                            }
+                        }
+                        continue;
+                    }
                     let room = (limit + 1).saturating_sub(bytes.len());
-                    match chunk.iter().position(|b| *b == b'\n') {
+                    match nl {
                         Some(n) => {
                             let take = (n + 1).min(room);
                             bytes.extend_from_slice(&chunk[..take]);
@@ -494,7 +510,7 @@ impl<R: BufRead> Lines<R> {
                             let take = len.min(room);
                             bytes.extend_from_slice(&chunk[..take]);
                             self.reader.consume(take);
-                            over |= take < len;
+                            over = take < len;
                         }
                     }
                 }

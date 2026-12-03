@@ -3,13 +3,25 @@
 //! their placeholder, numbered after the media the session holds and those
 //! waiting; the daemon stores them when the message that names them is sent.
 
-use agentlibre_common::media::{Kind, Pending, Source};
+use agentlibre_common::media::{Error, Kind, Pending, Source, LARGEST_FILE};
 use agentlibre_proto as proto;
 
 /// Adds `source` to `pending` after `counts` media of each kind the session
 /// holds, in the order of [`Kind::ALL`] (which is the order of
-/// `SessionView.media`), and returns its placeholder.
-pub fn add_counted(counts: &[u32; 3], pending: &mut Vec<Pending>, source: Source) -> String {
+/// `SessionView.media`), and returns its placeholder. A source larger than
+/// [`LARGEST_FILE`] is refused: its base64 could never reach the daemon
+/// (AGL-174, D2).
+pub fn add_counted(
+    counts: &[u32; 3],
+    pending: &mut Vec<Pending>,
+    source: Source,
+) -> Result<String, Error> {
+    if source.bytes.len() > LARGEST_FILE {
+        return Err(Error::TooLarge {
+            path: source.name.into(),
+            max_mb: LARGEST_FILE / (1 << 20),
+        });
+    }
     let index = Kind::ALL.iter().position(|kind| *kind == source.kind).unwrap_or(0);
     let number = counts[index]
         + pending.iter().filter(|p| p.source.kind == source.kind).count() as u32
@@ -17,7 +29,7 @@ pub fn add_counted(counts: &[u32; 3], pending: &mut Vec<Pending>, source: Source
     let item = Pending { number, source };
     let placeholder = item.placeholder();
     pending.push(item);
-    placeholder
+    Ok(placeholder)
 }
 
 /// The placeholders and the message: `[Image#1] [Audio#1] message` (D18).
@@ -63,6 +75,7 @@ pub fn kind_of(kind: proto::MediaKind) -> Kind {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use agentlibre_common::i18n::Lang;
 
     fn source(kind: Kind, name: &str) -> Source {
         Source {
@@ -82,20 +95,33 @@ mod tests {
     fn the_numbers_follow_the_session_and_the_pending_media_by_kind() {
         let mut pending = Vec::new();
         let none = [0, 0, 0];
-        assert_eq!(add_counted(&none, &mut pending, source(Kind::Image, "a.png")), "[Image#1]");
-        assert_eq!(add_counted(&none, &mut pending, source(Kind::Image, "b.png")), "[Image#2]");
-        assert_eq!(add_counted(&none, &mut pending, source(Kind::Audio, "v.wav")), "[Audio#1]");
+        assert_eq!(add_counted(&none, &mut pending, source(Kind::Image, "a.png")).unwrap(), "[Image#1]");
+        assert_eq!(add_counted(&none, &mut pending, source(Kind::Image, "b.png")).unwrap(), "[Image#2]");
+        assert_eq!(add_counted(&none, &mut pending, source(Kind::Audio, "v.wav")).unwrap(), "[Audio#1]");
         // The session already holds one image: the next is the second.
         let mut more = Vec::new();
-        assert_eq!(add_counted(&[1, 0, 0], &mut more, source(Kind::Image, "c.png")), "[Image#2]");
+        assert_eq!(add_counted(&[1, 0, 0], &mut more, source(Kind::Image, "c.png")).unwrap(), "[Image#2]");
         // By kind, in the order of `Kind::ALL`: image, video, audio.
-        assert_eq!(add_counted(&[0, 4, 7], &mut more, source(Kind::Video, "d.mp4")), "[Video#5]");
-        assert_eq!(add_counted(&[0, 4, 7], &mut more, source(Kind::Audio, "e.wav")), "[Audio#8]");
+        assert_eq!(add_counted(&[0, 4, 7], &mut more, source(Kind::Video, "d.mp4")).unwrap(), "[Video#5]");
+        assert_eq!(add_counted(&[0, 4, 7], &mut more, source(Kind::Audio, "e.wav")).unwrap(), "[Audio#8]");
         assert_eq!(
             with_placeholders(&["[Image#1]".into(), "[Audio#1]".into()], "hi"),
             "[Image#1] [Audio#1] hi"
         );
         assert_eq!(with_placeholders(&[], "hi"), "hi");
+    }
+
+    #[test]
+    fn a_source_larger_than_the_largest_file_is_refused() {
+        // AGL-174, D2: past `LARGEST_FILE` the base64 could never reach
+        // the daemon; the surface says so instead of sending it.
+        let mut pending = Vec::new();
+        let mut big = source(Kind::Audio, "big.wav");
+        big.bytes = vec![0; LARGEST_FILE + 1];
+        let error = add_counted(&[0, 0, 0], &mut pending, big).unwrap_err();
+        assert!(matches!(error, Error::TooLarge { .. }));
+        assert!(error.message(Lang::En).contains("big.wav"));
+        assert!(pending.is_empty());
     }
 
     #[test]

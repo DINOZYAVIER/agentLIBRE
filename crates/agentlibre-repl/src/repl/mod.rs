@@ -114,7 +114,7 @@ impl Control {
 
     /// Attaches `source` to the line being written; returns its
     /// placeholder (D21).
-    fn attach(&self, source: Source) -> String {
+    fn attach(&self, source: Source) -> Result<String, agentlibre_common::media::Error> {
         let inner = &mut *self.lock();
         agentlibre_surface::attach::add_counted(&inner.media_counts, &mut inner.pending, source)
     }
@@ -775,12 +775,16 @@ impl Input {
             match Source::from_file(path) {
                 Ok(source) => {
                     let name = source.name.clone();
-                    let placeholder = self.control.attach(source);
-                    self.notice(
-                        &tr!(self.lang, m::ATTACHED, placeholder = placeholder, name = name),
-                        Notice::Info,
-                    );
-                    placeholders.push(placeholder);
+                    match self.control.attach(source) {
+                        Ok(placeholder) => {
+                            self.notice(
+                                &tr!(self.lang, m::ATTACHED, placeholder = placeholder, name = name),
+                                Notice::Info,
+                            );
+                            placeholders.push(placeholder);
+                        }
+                        Err(error) => self.notice(&error.message(self.lang), Notice::Failure),
+                    }
                 }
                 Err(error) => self.notice(&error.message(self.lang), Notice::Failure),
             }
@@ -803,8 +807,12 @@ impl Input {
                     ext: "png".into(),
                     name: "clipboard.png".into(),
                 };
-                let placeholder = self.control.attach(source);
-                self.dock.key(Key::Paste(format!("{placeholder} ")));
+                match self.control.attach(source) {
+                    Ok(placeholder) => {
+                        self.dock.key(Key::Paste(format!("{placeholder} ")));
+                    }
+                    Err(error) => self.notice(&error.message(self.lang), Notice::Failure),
+                }
             }
             Clip::Text(text) => {
                 self.dock.key(Key::Paste(text));

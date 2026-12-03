@@ -197,7 +197,7 @@ fn agent_session(options: &Options, args: &Args) -> Result<repl::End, ReplError>
     let placeholders: Vec<String> = sources
         .into_iter()
         .map(|source| agentlibre_surface::attach::add_counted(&opened.session.media, &mut pending, source))
-        .collect();
+        .collect::<Result<Vec<_>, _>>()?;
     let message = agentlibre_surface::attach::with_placeholders(&placeholders, &message);
     // The turn runs in the daemon (AGL-076, D5); what it tells is said here.
     let mut report = StderrReport::new(options.lang);
