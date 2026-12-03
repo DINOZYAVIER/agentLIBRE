@@ -3,7 +3,7 @@
 
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
   # The engine that comes with the package (AGL-052).
-  inputs.llama-cpp.url = "github:ggml-org/llama.cpp/v0.9.0";
+  inputs.llama-cpp.url = "github:ggml-org/llama.cpp/v1.1.0";
   # The Functions that come with the package (AGL-053).
   inputs.functions = {
     url = "github:DINOZYAVIER/agentLIBRE-functions";
@@ -109,13 +109,13 @@
         exec ${llama-cpp.packages.${system}.vulkan}/bin/llama-server "$@"
       '';
 
-      # The official Windows release of the same commit as v0.9.0, for WSL,
+      # The official Windows release of the same commit as v1.1.0, for WSL,
       # which runs it from the store (AGL-052, D9).
-      windowsEngine = pkgs.runCommand "llama-server-windows-b12110"
+      windowsEngine = pkgs.runCommand "llama-server-windows-b12774"
         {
           src = pkgs.fetchzip {
-            url = "https://github.com/ggml-org/llama.cpp/releases/download/b12110/llama-b12110-bin-win-vulkan-x64.zip";
-            hash = "sha256-TjgWYdERy0toaWcoebLfCiWucRb2d4Pp/mHBx+TMl4I=";
+            url = "https://github.com/ggml-org/llama.cpp/releases/download/b12774/llama-b12774-bin-win-vulkan-x64.zip";
+            hash = "sha256-HCAq3hQPyi8To7Lsd08Zu5bBxbCNdLipgyvKbxJCG20=";
             stripRoot = false;
           };
         }
