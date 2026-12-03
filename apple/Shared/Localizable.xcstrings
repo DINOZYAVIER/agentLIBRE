@@ -2,6 +2,29 @@
   "sourceLanguage": "en",
   "version": "1.0",
   "strings": {
+    "%@ is the terminal's, not the iPhone's.": {
+      "localizations": {
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ — команда термінала, не iPhone."
+          }
+        }
+      }
+    },
+    "%@ runs on the engine now. Two sessions at once push each other's context out of its cache, and each waits for the other.": {
+      "localizations": {
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Зараз на рушії працює %@. Дві сесії одночасно витісняють контекст одна одної з кешу, і кожна чекає на іншу."
+          }
+        }
+      }
+    },
+    "%lld": {
+      "shouldTranslate": false
+    },
     "An unexpected reply: %@": {
       "localizations": {
         "uk": {
@@ -22,12 +45,72 @@
         }
       }
     },
+    "Attach a photo": {
+      "localizations": {
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Додати фото"
+          }
+        }
+      }
+    },
     "Calls: %lld · %@": {
       "localizations": {
         "uk": {
           "stringUnit": {
             "state": "translated",
             "value": "Виклики: %lld · %@"
+          }
+        }
+      }
+    },
+    "Cancel": {
+      "localizations": {
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Скасувати"
+          }
+        }
+      }
+    },
+    "Choose a session": {
+      "localizations": {
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Оберіть сесію"
+          }
+        }
+      }
+    },
+    "Clear": {
+      "localizations": {
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Очистити"
+          }
+        }
+      }
+    },
+    "Commands": {
+      "localizations": {
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Команди"
+          }
+        }
+      }
+    },
+    "Compact the context": {
+      "localizations": {
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Стиснути контекст"
           }
         }
       }
@@ -42,6 +125,16 @@
         }
       }
     },
+    "Done": {
+      "localizations": {
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Готово"
+          }
+        }
+      }
+    },
     "Forget this computer": {
       "localizations": {
         "uk": {
@@ -52,12 +145,75 @@
         }
       }
     },
-    "Message": {
+    "Image#%u": {
+      "shouldTranslate": false
+    },
+    "Inbox": {
       "localizations": {
         "uk": {
           "stringUnit": {
             "state": "translated",
-            "value": "Повідомлення"
+            "value": "Черга"
+          }
+        }
+      }
+    },
+    "Inbox: %lld": {
+      "localizations": {
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Черга: %lld"
+          }
+        }
+      }
+    },
+    "List": {
+      "localizations": {
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Список"
+          }
+        }
+      }
+    },
+    "Memory": {
+      "localizations": {
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Пам'ять"
+          }
+        }
+      }
+    },
+    "Message or /command": {
+      "localizations": {
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Повідомлення або /команда"
+          }
+        }
+      }
+    },
+    "Name": {
+      "localizations": {
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Назва"
+          }
+        }
+      }
+    },
+    "New session": {
+      "localizations": {
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Нова сесія"
           }
         }
       }
@@ -88,6 +244,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Без відповіді"
+          }
+        }
+      }
+    },
+    "No command %@.": {
+      "localizations": {
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Немає команди %@."
           }
         }
       }
@@ -142,12 +308,32 @@
         }
       }
     },
+    "Open": {
+      "localizations": {
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Відкриті"
+          }
+        }
+      }
+    },
     "Open a session on the iPhone first.": {
       "localizations": {
         "uk": {
           "stringUnit": {
             "state": "translated",
             "value": "Спершу відкрий сесію на iPhone."
+          }
+        }
+      }
+    },
+    "Other sessions are running": {
+      "localizations": {
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Інші сесії працюють"
           }
         }
       }
@@ -172,6 +358,36 @@
         }
       }
     },
+    "Past": {
+      "localizations": {
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Минулі"
+          }
+        }
+      }
+    },
+    "Reasoning": {
+      "localizations": {
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Міркування"
+          }
+        }
+      }
+    },
+    "Reasoning: %@": {
+      "localizations": {
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Міркування: %@"
+          }
+        }
+      }
+    },
     "Record a voice message": {
       "localizations": {
         "uk": {
@@ -188,6 +404,76 @@
           "stringUnit": {
             "state": "translated",
             "value": "Оновити"
+          }
+        }
+      }
+    },
+    "Remember": {
+      "localizations": {
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Запам'ятати"
+          }
+        }
+      }
+    },
+    "Remember…": {
+      "localizations": {
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Запам'ятати…"
+          }
+        }
+      }
+    },
+    "Remove %@": {
+      "localizations": {
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Видалити %@"
+          }
+        }
+      }
+    },
+    "Remove this memory?": {
+      "localizations": {
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Видалити цей запис пам'яті?"
+          }
+        }
+      }
+    },
+    "Rename": {
+      "localizations": {
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Перейменувати"
+          }
+        }
+      }
+    },
+    "Rename the session": {
+      "localizations": {
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Перейменувати сесію"
+          }
+        }
+      }
+    },
+    "Rename…": {
+      "localizations": {
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Перейменувати…"
           }
         }
       }
@@ -212,6 +498,16 @@
         }
       }
     },
+    "Send anyway": {
+      "localizations": {
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Усе одно надіслати"
+          }
+        }
+      }
+    },
     "Sent to the iPhone": {
       "localizations": {
         "uk": {
@@ -228,6 +524,36 @@
           "stringUnit": {
             "state": "translated",
             "value": "Сесії"
+          }
+        }
+      }
+    },
+    "Show": {
+      "localizations": {
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Показати"
+          }
+        }
+      }
+    },
+    "Show a memory": {
+      "localizations": {
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Показати запис пам'яті"
+          }
+        }
+      }
+    },
+    "Show…": {
+      "localizations": {
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Показати…"
           }
         }
       }
@@ -258,6 +584,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Зупинити запис"
+          }
+        }
+      }
+    },
+    "Text": {
+      "localizations": {
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Текст"
           }
         }
       }
@@ -312,6 +648,16 @@
         }
       }
     },
+    "The command waits for the turn to end.": {
+      "localizations": {
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Команда чекає, поки хід закінчиться."
+          }
+        }
+      }
+    },
     "The connection closed: %@.": {
       "localizations": {
         "uk": {
@@ -328,6 +674,26 @@
           "stringUnit": {
             "state": "translated",
             "value": "iPhone недоступний."
+          }
+        }
+      }
+    },
+    "The inbox is empty.": {
+      "localizations": {
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Черга порожня."
+          }
+        }
+      }
+    },
+    "The photo cannot be read.": {
+      "localizations": {
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Фото не вдається прочитати."
           }
         }
       }
@@ -372,6 +738,56 @@
         }
       }
     },
+    "Usage: /memory list | show <name> | remove <name>": {
+      "localizations": {
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Використання: /memory list | show <назва> | remove <назва>"
+          }
+        }
+      }
+    },
+    "Usage: /remember [--workspace] <name> | <text>": {
+      "localizations": {
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Використання: /remember [--workspace] <назва> | <текст>"
+          }
+        }
+      }
+    },
+    "Usage: /rename <name>": {
+      "localizations": {
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Використання: /rename <назва>"
+          }
+        }
+      }
+    },
+    "Usage: /think off|low|medium|xhigh": {
+      "localizations": {
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Використання: /think off|low|medium|xhigh"
+          }
+        }
+      }
+    },
+    "Voice sends at once": {
+      "localizations": {
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Голос надсилається одразу"
+          }
+        }
+      }
+    },
     "Yes": {
       "localizations": {
         "uk": {
@@ -412,6 +828,9 @@
         }
       }
     },
+    "agl": {
+      "shouldTranslate": false
+    },
     "agl may not use the microphone.": {
       "localizations": {
         "uk": {
@@ -432,12 +851,102 @@
         }
       }
     },
+    "compacting": {
+      "localizations": {
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "стискає контекст"
+          }
+        }
+      }
+    },
     "interrupted": {
       "localizations": {
         "uk": {
           "stringUnit": {
             "state": "translated",
             "value": "перервано"
+          }
+        }
+      }
+    },
+    "low": {
+      "localizations": {
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "низьке"
+          }
+        }
+      }
+    },
+    "medium": {
+      "localizations": {
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "середнє"
+          }
+        }
+      }
+    },
+    "off": {
+      "localizations": {
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "вимкнено"
+          }
+        }
+      }
+    },
+    "reading": {
+      "localizations": {
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "читає"
+          }
+        }
+      }
+    },
+    "retry %u/%u": {
+      "localizations": {
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "повтор %u/%u"
+          }
+        }
+      }
+    },
+    "running": {
+      "localizations": {
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "працює"
+          }
+        }
+      }
+    },
+    "running %@": {
+      "localizations": {
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "виконує %@"
+          }
+        }
+      }
+    },
+    "starting the server": {
+      "localizations": {
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "запускає сервер"
           }
         }
       }
@@ -462,12 +971,42 @@
         }
       }
     },
+    "the Function's": {
+      "localizations": {
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "як у Функції"
+          }
+        }
+      }
+    },
     "the context is full": {
       "localizations": {
         "uk": {
           "stringUnit": {
             "state": "translated",
             "value": "контекст заповнено"
+          }
+        }
+      }
+    },
+    "the context was compacted": {
+      "localizations": {
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "контекст стиснуто"
+          }
+        }
+      }
+    },
+    "the message entered the running turn": {
+      "localizations": {
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "повідомлення увійшло в поточний хід"
           }
         }
       }
@@ -488,6 +1027,66 @@
           "stringUnit": {
             "state": "translated",
             "value": "ліміт перемішувань"
+          }
+        }
+      }
+    },
+    "think: %@": {
+      "localizations": {
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "міркування: %@"
+          }
+        }
+      }
+    },
+    "thinking": {
+      "localizations": {
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "думає"
+          }
+        }
+      }
+    },
+    "transcribing": {
+      "localizations": {
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "розпізнає мову"
+          }
+        }
+      }
+    },
+    "wake from `%@`: %@": {
+      "localizations": {
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "пробудження від `%@`: %@"
+          }
+        }
+      }
+    },
+    "writing": {
+      "localizations": {
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "пише"
+          }
+        }
+      }
+    },
+    "xhigh": {
+      "localizations": {
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "дуже високе"
           }
         }
       }
