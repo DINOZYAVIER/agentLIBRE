@@ -1412,6 +1412,8 @@ pub fn run(setup: Setup) -> Result<End, Error> {
             // dictation, once (AGL-171, D4).
             Box::new(move |say| agentlibre_surface::vad::Vad::load(&paths, lang, say))
         },
+        // `whisper.hear_every` of the settings (AGL-169, D5).
+        agentlibre_surface::dictation::hear_every(&paths),
         repl.max_record_seconds,
         lang,
         theme.clone(),
@@ -2205,6 +2207,7 @@ mod tests {
                 })
             },
             Box::new(|_say| agentlibre_surface::vad::Vad::clock()),
+            agentlibre_surface::dictation::HEAR_EVERY,
             60,
             Lang::En,
             Theme::plain(),

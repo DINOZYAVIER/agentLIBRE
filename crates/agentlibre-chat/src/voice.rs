@@ -84,11 +84,22 @@ impl Voice {
             Some(dictation) => match record::start_live(limit) {
                 Ok(recording) => {
                     // The VAD of the settings, its session kept across
-                    // recordings (AGL-171, D3); the field says nothing.
-                    let vad = Paths::from_env(|name| std::env::var_os(name))
-                        .map(|paths| Vad::load(&paths, lang, &mut |_| {}))
-                        .unwrap_or_else(|_| Vad::clock());
-                    (Ok(recording), Some(LiveDictation::start(dictation, None, vad)))
+                    // recordings (AGL-171, D3); the field says nothing. The
+                    // step of hearings is `whisper.hear_every` too.
+                    let (vad, every) = match Paths::from_env(|name| std::env::var_os(name)) {
+                        Ok(paths) => (
+                            Vad::load(&paths, lang, &mut |_| {}),
+                            agentlibre_surface::dictation::hear_every(&paths),
+                        ),
+                        Err(_) => (
+                            Vad::clock(),
+                            agentlibre_surface::dictation::HEAR_EVERY,
+                        ),
+                    };
+                    (
+                        Ok(recording),
+                        Some(LiveDictation::start(dictation, None, vad).hear_every(every)),
+                    )
                 }
                 Err(_) => (record::start(limit), None),
             },

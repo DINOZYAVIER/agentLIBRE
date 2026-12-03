@@ -22,12 +22,16 @@ pub struct WhisperFile {
     pub vad_model: Option<String>,
     /// More whisper-server arguments.
     pub args: Option<Vec<String>>,
+    /// How often the live dictation hears the unconfirmed stretch again,
+    /// in seconds (AGL-169, D5): unset is the built-in 2.5 s.
+    pub hear_every: Option<u64>,
     /// The certificate of the CA of an `https://` server (AGL-058, D12).
     pub private_ca: Option<String>,
 }
 
 impl WhisperFile {
-    const KEYS: &'static [&'static str] = &["url", "model", "vad_model", "args", "private_ca"];
+    const KEYS: &'static [&'static str] =
+        &["url", "model", "vad_model", "args", "hear_every", "private_ca"];
 
     pub fn parse(section: Option<Section>, path: &Path) -> Result<WhisperFile, Error> {
         let Some(mut whisper) = section else {
@@ -52,11 +56,25 @@ impl WhisperFile {
         if let Some(vad_model) = &vad_model {
             check_weights_name(vad_model)?;
         }
+        // A hearing of less than a second apart is a spinning GPU, not a
+        // fresher text.
+        let hear_every = match whisper.integer("hear_every")? {
+            None => None,
+            Some(secs) if secs < 1 => {
+                return Err(SettingsError::NotPositive {
+                    path: path.into(),
+                    key: whisper.key("hear_every"),
+                }
+                .into());
+            }
+            Some(secs) => Some(secs as u64),
+        };
         Ok(WhisperFile {
             url,
             model,
             vad_model,
             args: whisper.strings("args")?,
+            hear_every,
             private_ca: super::server::read_private_ca(&mut whisper)?,
         })
     }
@@ -73,6 +91,7 @@ impl WhisperFile {
             model: self.model.clone().or_else(|| defaults.model.clone()),
             vad_model: self.vad_model.clone().or_else(|| defaults.vad_model.clone()),
             args: self.args.clone().or_else(|| defaults.args.clone()),
+            hear_every: self.hear_every.or(defaults.hear_every),
             private_ca: self.private_ca.clone().or_else(|| defaults.private_ca.clone()),
         }
     }

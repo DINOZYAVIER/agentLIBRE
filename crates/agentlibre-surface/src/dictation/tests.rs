@@ -173,6 +173,17 @@ fn settle(live: &mut LiveDictation, tape: &mut Tape) -> Option<(String, String)>
 }
 
 #[test]
+fn the_first_hearings_come_at_the_short_step() {
+    // Nothing confirmed yet: the short step, and never longer than the
+    // settings' own.
+    assert_eq!(step(Duration::from_millis(2500), false), Duration::from_millis(1000));
+    assert_eq!(step(Duration::from_millis(700), false), Duration::from_millis(700));
+    // Once a word stands confirmed the settings' step holds.
+    assert_eq!(step(Duration::from_millis(2500), true), Duration::from_millis(2500));
+    assert_eq!(step(Duration::from_secs(10), true), Duration::from_secs(10));
+}
+
+#[test]
 fn the_live_text_grows_and_the_rest_is_heard_at_the_end() {
     let ear = Ear::new(vec![heard("hello there"), heard("hello there friend"), heard("hello there friend of mine")]);
     let mut live = LiveDictation::start(ear.clone(), None, Vad::clock());
@@ -185,6 +196,7 @@ fn the_live_text_grows_and_the_rest_is_heard_at_the_end() {
     tape.ms = 5_000;
     live.tick(&mut tape);
     assert_eq!(settle(&mut live, &mut tape), Some(("hello there".into(), "friend".into())));
+    assert!(live.live.has_confirmed(), "two hearings agreed");
     // At the end the rest is heard with the confirmed as its prompt.
     let mut whole = vec![0i16; 16 * 1_000];
     whole.extend((0..16 * 5_000).map(|i| if i / 32 % 2 == 0 { 6000 } else { -6000 }));

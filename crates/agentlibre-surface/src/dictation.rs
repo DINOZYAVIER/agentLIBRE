@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 
 use agentlibre_common::i18n::Lang;
 use agentlibre_common::paths::Paths;
+use agentlibre_common::settings::UserFile;
 use agentlibre_proto::{self as proto, Reply, Request, Word};
 
 use crate::Error;
@@ -48,6 +49,31 @@ pub trait Dictation: Send + Sync {
 /// (AGL-169, D5): a hearing costs whisper about two seconds on the CPU
 /// however short its audio.
 pub const HEAR_EVERY: Duration = Duration::from_millis(2500);
+
+/// The step of hearings while nothing is confirmed yet, so the first words
+/// land early: measured 2026-12-03 with whisper on the GPU, the first
+/// confirmed word came at +1.5 s against +3.9 s at the steady 2.5 s, and
+/// the short step lasts only until that confirmation.
+const HEAR_EVERY_FIRST: Duration = Duration::from_millis(1000);
+
+/// The step of the next hearing: the short one before the first
+/// confirmation, `every` after; never longer than `every`.
+fn step(every: Duration, confirmed: bool) -> Duration {
+    if confirmed {
+        every
+    } else {
+        every.min(HEAR_EVERY_FIRST)
+    }
+}
+
+/// The step of hearings of the settings: `whisper.hear_every` seconds,
+/// `HEAR_EVERY` when it is unset or the settings cannot be read.
+pub fn hear_every(paths: &Paths) -> Duration {
+    UserFile::load(&paths.settings_file())
+        .ok()
+        .and_then(|user| user.whisper.hear_every)
+        .map_or(HEAR_EVERY, Duration::from_secs)
+}
 
 /// The stretch heard again is cut at a confirmed word once it holds this
 /// much, so that a hearing stays within whisper's 30 s window (D5).
@@ -90,6 +116,12 @@ impl Live {
     /// Where the stretch still to be heard starts.
     pub fn start(&self) -> u64 {
         self.start
+    }
+
+    /// Whether any word is confirmed yet: before the first one the hearings
+    /// come at the short step (`step`).
+    pub fn has_confirmed(&self) -> bool {
+        !self.confirmed.is_empty()
     }
 
     /// The confirmed text and the tail that may still change (D6).
@@ -228,6 +260,9 @@ pub struct LiveDictation {
     /// A hearing is out.
     busy: bool,
     asked: Option<Instant>,
+    /// The steady step of hearings (AGL-169, D5); before the first
+    /// confirmation the step is the short one of `step`.
+    hear_every: Duration,
     /// A hearing failed, or came without words: the live text cannot
     /// answer for the recording, the whole is heard at the end (D6).
     failed: bool,
@@ -270,9 +305,17 @@ impl LiveDictation {
             answers,
             busy: false,
             asked: None,
+            hear_every: HEAR_EVERY,
             failed: false,
             _thread: thread,
         }
+    }
+
+    /// The steady step of hearings, from `whisper.hear_every`
+    /// (see the function of that name).
+    pub fn hear_every(mut self, every: Duration) -> LiveDictation {
+        self.hear_every = every;
+        self
     }
 
     /// A hearing's answer into the live text.
@@ -354,7 +397,9 @@ impl LiveDictation {
                 return changed.then(|| self.live.text());
             }
         }
-        if self.asked.is_some_and(|at| at.elapsed() < HEAR_EVERY) {
+        if self.asked.is_some_and(|at| {
+            at.elapsed() < step(self.hear_every, self.live.has_confirmed())
+        }) {
             return changed.then(|| self.live.text());
         }
         if self.vad.is_clock() {

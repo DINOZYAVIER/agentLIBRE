@@ -101,7 +101,7 @@ fn user_file() {
 
 #[test]
 fn the_whisper_table() {
-    let loaded = user_of(r#"whisper = { url = "http://127.0.0.1:18082"; model = "w.bin"; vad_model = "v.onnx"; args = [ "-t" "12" ]; };"#)
+    let loaded = user_of(r#"whisper = { url = "http://127.0.0.1:18082"; model = "w.bin"; vad_model = "v.onnx"; args = [ "-t" "12" ]; hear_every = 2; };"#)
         .unwrap()
         .whisper;
     assert_eq!(
@@ -111,9 +111,15 @@ fn the_whisper_table() {
             model: Some("w.bin".into()),
             vad_model: Some("v.onnx".into()),
             args: Some(vec!["-t".into(), "12".into()]),
+            hear_every: Some(2),
             private_ca: None,
         }
     );
+    // A step below a second is a spinning GPU, not a fresher text.
+    assert!(matches!(
+        user_of("whisper.hear_every = 0;"),
+        Err(Error::Settings(SettingsError::NotPositive { key, .. })) if key == "whisper.hear_every"
+    ));
     // The project wins per key, `args` as a whole.
     let project = ProjectFile {
         whisper: WhisperFile {

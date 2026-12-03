@@ -66,6 +66,9 @@ pub struct VoiceInput {
     recorder_live: Recorder,
     /// The VAD of the boundaries (AGL-171).
     vad: VadMaker,
+    /// The steady step of the live hearings (AGL-169, D5): the seconds of
+    /// `whisper.hear_every`.
+    hear_every: Duration,
     /// The longest recording, in seconds (D5).
     limit: u32,
     lang: Lang,
@@ -86,6 +89,7 @@ impl VoiceInput {
         recorder: Recorder,
         recorder_live: Recorder,
         vad: VadMaker,
+        hear_every: Duration,
         limit: u32,
         lang: Lang,
         theme: Theme,
@@ -96,6 +100,7 @@ impl VoiceInput {
             recorder,
             recorder_live,
             vad,
+            hear_every,
             limit,
             lang,
             theme,
@@ -206,7 +211,9 @@ impl VoiceInput {
                 move |line: &str| me.notice(line, Notice::Info)
             };
             let vad = (self.vad)(&mut say);
-            (None, Some(LiveDictation::start(self.dictation.clone(), Some(warm), vad)))
+            let live = LiveDictation::start(self.dictation.clone(), Some(warm), vad)
+                .hear_every(self.hear_every);
+            (None, Some(live))
         } else {
             (Some(warm), None)
         };
