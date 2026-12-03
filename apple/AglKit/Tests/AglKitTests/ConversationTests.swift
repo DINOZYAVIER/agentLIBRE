@@ -79,4 +79,30 @@ final class ConversationTests: XCTestCase {
         let lines = (1...30).map(String.init).joined(separator: "\n")
         XCTAssertEqual(Conversation.output(lines).split(separator: "\n").count, Conversation.outputLines + 1)
     }
+
+    func testTheDaemonsLineAboutTheEngineIsANote() {
+        // AGL-173, D8: AGL-168's line, in the past and as it comes.
+        var conversation = Conversation(history: [.system(text: "pushed out", failed: true)])
+        conversation.sent(.report(.event(.system(text: "again", failed: true))))
+        XCTAssertEqual(conversation.rows.map(\.who), [
+            .note(.system("pushed out", failed: true)), .note(.system("again", failed: true)),
+        ])
+    }
+
+    func testACommandsLinesAreNotes() {
+        var conversation = Conversation()
+        let said = Said(lines: [.output("renamed"), .refusal("no such memory")], memory: nil, content: nil,
+                        failed: false, interrupted: false, recordError: nil)
+        let view = SessionView(id: "s", name: nil, plane: nil, outputs: "", unfinished: nil, media: [0, 0, 0])
+        conversation.done(Done(turn: nil, why: nil, said: .ok(said), session: view))
+        XCTAssertEqual(conversation.rows.map(\.who), [
+            .note(.told("renamed", failed: false)), .note(.told("no such memory", failed: true)),
+        ])
+    }
+
+    func testTheRunningTurnsTextGoesOn() {
+        var conversation = Conversation(history: [.user("hi")], writing: Writing(thinking: "", text: "Hel"))
+        conversation.sent(.report(.actionText("lo")))
+        XCTAssertEqual(conversation.rows.map(\.text), ["hi", "Hello"])
+    }
 }

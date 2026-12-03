@@ -28,6 +28,20 @@ public struct Conversation: Equatable, Sendable {
         /// A flow's wake delivered to this session (AGL-121, D55): who
         /// woke it, and the line.
         case wake(flow: String, text: String)
+        /// A line of the system: the server's, or the daemon's about the
+        /// session, as two sessions pushing each other out of the engine
+        /// (AGL-168; AGL-173, D8).
+        case system(String, failed: Bool)
+        /// The human's message entered the running turn at its next step
+        /// (AGL-141; AGL-173, D8).
+        case entered
+        /// The context was compacted.
+        case compacted
+        /// A command of the session, as `/rename` or `/memory`, and what it
+        /// said (AGL-173, D7).
+        case command(String, output: String?, failed: Bool)
+        /// A line a command said.
+        case told(String, failed: Bool)
     }
 
     public struct Row: Equatable, Sendable, Identifiable {
@@ -60,8 +74,9 @@ public struct Conversation: Equatable, Sendable {
 
     public init() {}
 
-    /// A session's past: its messages, answers, calls and stops.
-    public init(history events: [Event]) {
+    /// A session's past: its messages, answers, calls and stops; and what
+    /// its running turn is writing, which the arriving text goes on from.
+    public init(history events: [Event], writing: Writing = Writing()) {
         for event in events {
             switch event {
             case let .user(text): push(.you, text)
@@ -76,8 +91,15 @@ public struct Conversation: Equatable, Sendable {
                 push(.note(.stoppedFor(reason, why: nil)), "")
             case .cutOff: push(.note(.cutOff), "")
             case let .result(id, outcome, content): result(id, outcome, content)
+            case let .system(text, failed): push(.note(.system(text, failed: failed)), "")
+            case .compact: push(.note(.compacted), "")
+            case let .command(line): push(.note(.command(line.line, output: line.output, failed: line.failed)), "")
             default: break
             }
+        }
+        if !writing.text.isEmpty {
+            push(.agent, writing.text)
+            streaming = rows.count - 1
         }
     }
 
@@ -140,6 +162,12 @@ public struct Conversation: Equatable, Sendable {
             note(.cutOff)
         case let .event(.result(id, outcome, content)):
             result(id, outcome, content)
+        case let .event(.system(text, failed)):
+            note(.system(text, failed: failed))
+        case .event(.wake(let flow, let text)):
+            note(.wake(flow: flow, text: text))
+        case .event(.compact):
+            note(.compacted)
         case let .transition(transition) where transition.event == .stepStart:
             // A new step's text is a row of its own.
             streaming = nil
@@ -157,7 +185,19 @@ public struct Conversation: Equatable, Sendable {
         case let .err(error): note(.error(error))
         default: break
         }
-        if case let .err(error) = done.said { note(.error(error)) }
+        switch done.said {
+        case let .err(error): note(.error(error))
+        case let .ok(said):
+            for line in said.lines {
+                switch line {
+                case let .output(text), let .notice(text), let .pending(text): note(.told(text, failed: false))
+                case let .refusal(text), let .fault(text): note(.told(text, failed: true))
+                }
+            }
+            if let content = said.content, !content.isEmpty { note(.told(content, failed: said.failed)) }
+            if let error = said.recordError { note(.error(error)) }
+        case nil: break
+        }
     }
 
     private mutating func push(_ who: Who, _ text: String) {

@@ -35,7 +35,8 @@ public enum BridgeError: Error, Equatable {
 
 public final class Bridge: NSObject, @unchecked Sendable {
     public let pairing: Pairing
-    /// What the daemon sends unasked: `sent`, `done` and `question`.
+    /// What the daemon sends unasked: `sent`, `done`, `entered` and
+    /// `question`.
     public let events: AsyncStream<Reply>
 
     private let eventSink: AsyncStream<Reply>.Continuation
@@ -171,7 +172,7 @@ public final class Bridge: NSObject, @unchecked Sendable {
 
     private func dispatch(_ reply: Reply) {
         switch reply {
-        case .sent, .done, .question:
+        case .sent, .done, .entered, .question:
             eventSink.yield(reply)
         default:
             let waiting = locked {
