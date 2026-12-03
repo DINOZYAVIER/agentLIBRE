@@ -83,6 +83,15 @@ fn user_file() {
     );
     let idle = user_of("server.idle_stop = 60;").unwrap().server;
     assert_eq!(idle.effective(&ServerFile::default()).idle_stop, Some(60));
+    // `server.memory_low`/`memory_swap_max` (AGL-156, D2) ride the effective
+    // settings as the memory properties of the engine unit.
+    let mem = user_of("server.memory_low = \"44G\"; server.memory_swap_max = \"0\";")
+        .unwrap()
+        .server;
+    assert_eq!(mem.memory_low.as_deref(), Some("44G"));
+    let eff = mem.effective(&ServerFile::default());
+    assert_eq!(eff.memory_low.as_deref(), Some("44G"));
+    assert_eq!(eff.memory_swap_max.as_deref(), Some("0"));
     // A model key of a kind's set is unknown (AGL-039, D21).
     // A model key of a kind's set is unknown (AGL-039, D21).
     for key in ["model", "context", "kind"] {

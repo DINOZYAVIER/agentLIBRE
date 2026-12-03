@@ -79,6 +79,14 @@ pub struct ServerFile {
     /// `server.idle_stop`: the seconds without a turn after which the
     /// server stops (AGL-120, D2); `0` or unset means never.
     pub idle_stop: Option<u64>,
+    /// `server.memory_low`: the `MemoryLow=` of the engine unit agl starts,
+    /// the memory systemd keeps in RAM under pressure (AGL-156, D2); a
+    /// systemd size as-is (`"44G"`); unset leaves the unit untouched.
+    pub memory_low: Option<String>,
+    /// `server.memory_swap_max`: the `MemorySwapMax=` of the engine unit
+    /// agl starts, `"0"` to bar its swapping out (AGL-156, D2); unset
+    /// leaves the unit untouched.
+    pub memory_swap_max: Option<String>,
 }
 
 /// `image_max_tokens` when the model does not set it (AGL-014, D23).
@@ -124,7 +132,14 @@ pub(super) fn read_private_ca(section: &mut Section) -> Result<Option<String>, E
 impl ServerFile {
     /// The keys of `server` of a settings file (AGL-035, D4; AGL-039,
     /// D21): the engine and the set of each kind, which holds its `url`.
-    const KEYS: &'static [&'static str] = &["engine", "llama", "strata", "idle_stop"];
+    const KEYS: &'static [&'static str] = &[
+        "engine",
+        "llama",
+        "strata",
+        "idle_stop",
+        "memory_low",
+        "memory_swap_max",
+    ];
 
     /// Reads `server` of the settings file `path`.
     pub fn parse(section: Option<Section>, path: &Path) -> Result<ServerFile, Error> {
@@ -136,6 +151,8 @@ impl ServerFile {
         let idle_stop = server.integer("idle_stop")?.map(|seconds| {
             u64::try_from(seconds).unwrap_or(0)
         });
+        let memory_low = server.string("memory_low")?;
+        let memory_swap_max = server.string("memory_swap_max")?;
         let (llama_url, llama_external, llama_private_ca) = match server.section("llama")? {
             Some(mut table) => {
                 table.check_keys(&["url", "external", "private_ca"])?;
@@ -162,6 +179,8 @@ impl ServerFile {
             strata_private_ca,
             engine,
             idle_stop,
+            memory_low,
+            memory_swap_max,
             ..ServerFile::default()
         })
     }
@@ -225,6 +244,8 @@ impl ServerFile {
                 .flatten(),
             engine: self.engine.clone(),
             idle_stop: self.idle_stop,
+            memory_low: self.memory_low.clone(),
+            memory_swap_max: self.memory_swap_max.clone(),
             ..model.clone()
         }
     }
@@ -281,6 +302,11 @@ impl ServerFile {
             gguf: self.gguf.clone().or_else(|| defaults.gguf.clone()),
             env: self.env.clone().or_else(|| defaults.env.clone()),
             idle_stop: self.idle_stop.or(defaults.idle_stop),
+            memory_low: self.memory_low.clone().or_else(|| defaults.memory_low.clone()),
+            memory_swap_max: self
+                .memory_swap_max
+                .clone()
+                .or_else(|| defaults.memory_swap_max.clone()),
         }
     }
 
@@ -368,6 +394,8 @@ impl ServerFile {
             env,
             // Operational, not part of what a server serves: not recorded.
             idle_stop: None,
+            memory_low: None,
+            memory_swap_max: None,
         })
     }
 }

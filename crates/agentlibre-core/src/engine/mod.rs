@@ -292,7 +292,7 @@ fn launch_unit(
     let args = match effective.kind() {
         ServerKind::Strata => {
             let launch = strata_launch(effective, url, models, say, lang)?;
-            strata_systemd_run_args(&server.unit, &launch)
+            strata_systemd_run_args(&server.unit, &launch, &memory_props(effective))
         }
         ServerKind::Llama => {
             // The Function loader requires `weights` of the llama kind
@@ -330,6 +330,7 @@ fn launch_unit(
                 &projector,
                 &spec,
                 &extra,
+                &memory_props(effective),
             );
             match windows {
                 Some(engine) => engine.command(args, &program)?,
@@ -991,9 +992,23 @@ fn strata_args(launch: &StrataLaunch) -> Vec<OsString> {
     ]
 }
 
+/// The memory-protection properties of the engine unit (AGL-156, D2):
+/// `MemoryLow=` and `MemorySwapMax=` of the settings, passed as-is;
+/// nothing when unset, and the unit keeps the systemd defaults.
+fn memory_props(effective: &ServerFile) -> Vec<OsString> {
+    let mut props = Vec::new();
+    if let Some(low) = &effective.memory_low {
+        props.push(OsString::from(format!("--property=MemoryLow={low}")));
+    }
+    if let Some(swap) = &effective.memory_swap_max {
+        props.push(OsString::from(format!("--property=MemorySwapMax={swap}")));
+    }
+    props
+}
+
 /// The arguments of `systemd-run` for the Strata server (AGL-033, D2):
 /// the unit, the config's cwd as a property, then the server.
-fn strata_systemd_run_args(unit: &str, launch: &StrataLaunch) -> Vec<OsString> {
+fn strata_systemd_run_args(unit: &str, launch: &StrataLaunch, mem: &[OsString]) -> Vec<OsString> {
     let mut args: Vec<OsString> = [
         "--user",
         &format!("--unit={unit}"),
@@ -1007,6 +1022,7 @@ fn strata_systemd_run_args(unit: &str, launch: &StrataLaunch) -> Vec<OsString> {
         "--property=WorkingDirectory={}",
         launch.cwd.display()
     )));
+    args.extend_from_slice(mem);
     args.push("--".into());
     args.extend(strata_args(launch));
     args
@@ -1690,7 +1706,9 @@ pub fn engine_args(
 }
 
 /// The arguments of `systemd-run`: `unit`, then the engine with the
-/// arguments of `engine_args` (D147, D148, AGL-024).
+/// arguments of `engine_args` (D147, D148, AGL-024); `mem` are the memory
+/// properties of the unit (AGL-156, D2), inserted before the program.
+#[allow(clippy::too_many_arguments)]
 fn systemd_run_args(
     unit: &str,
     engine: &Path,
@@ -1699,17 +1717,19 @@ fn systemd_run_args(
     projector: &[OsString],
     spec: &Spec,
     extra: &[String],
+    mem: &[OsString],
 ) -> Vec<OsString> {
     let mut args: Vec<OsString> = [
         "--user",
         &format!("--unit={unit}"),
         "--collect",
         "--quiet",
-        "--",
     ]
     .iter()
     .map(OsString::from)
     .collect();
+    args.extend_from_slice(mem);
+    args.push("--".into());
     args.extend(engine_args(
         engine, model, (context, host, port), projector, spec, extra,
     ));
@@ -1856,6 +1876,7 @@ mod tests {
             &[],
             &Spec::default(),
             &["-ngl".into(), "999".into()],
+            &[],
         );
         let args: Vec<&str> = args.iter().map(|a| a.to_str().unwrap()).collect();
         assert_eq!(
@@ -1904,6 +1925,7 @@ mod tests {
             &projector,
             &Spec::default(),
             &["-ngl".into(), "999".into()],
+            &[],
         );
         let args: Vec<&str> = args.iter().map(|a| a.to_str().unwrap()).collect();
         let tail = &args[args.len() - 7..];
@@ -1924,6 +1946,7 @@ mod tests {
             &[],
             &Spec::default(),
             &["-ngl".into(), "999".into()],
+            &[],
         );
         let engine = engine_args(
             Path::new("/bin/llama-server"),
@@ -2817,7 +2840,7 @@ mod tests {
 
     #[test]
     fn the_systemd_run_arguments_carry_the_unit_the_cwd_and_the_server() {
-        let args: Vec<String> = strata_systemd_run_args("agl-engine-0a1b2c3d", &launch())
+        let args: Vec<String> = strata_systemd_run_args("agl-engine-0a1b2c3d", &launch(), &[])
             .iter()
             .map(|arg| arg.to_string_lossy().into_owned())
             .collect();
@@ -2839,6 +2862,23 @@ mod tests {
                 "18088",
             ]
         );
+    }
+
+    #[test]
+    fn the_memory_properties_ride_the_unit_before_the_program() {
+        // AGL-156, D2: `memory_low` and `memory_swap_max` become the unit's
+        // `MemoryLow=`/`MemorySwapMax=`; unset adds nothing.
+        let mem = memory_props(&ServerFile {
+            memory_low: Some("44G".into()),
+            memory_swap_max: Some("0".into()),
+            ..ServerFile::default()
+        });
+        let mem: Vec<&str> = mem.iter().map(|p| p.to_str().unwrap()).collect();
+        assert_eq!(
+            mem,
+            ["--property=MemoryLow=44G", "--property=MemorySwapMax=0"]
+        );
+        assert!(memory_props(&ServerFile::default()).is_empty());
     }
 
     #[test]
