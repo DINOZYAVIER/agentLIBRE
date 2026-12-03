@@ -142,6 +142,12 @@ impl Live {
     /// `TRIM_MS` is cut at the last confirmed word.
     pub fn hear(&mut self, offset: u64, words: &[Word], now: u64) {
         let fresh = self.fresh(offset, words);
+        // A hearing that gave no word past the confirmed answers nothing
+        // for the stretch — whisper often hears silence in a short one.
+        // The tail of the hearing before stands until a hearing speaks.
+        if fresh.is_empty() {
+            return;
+        }
         let agreed = fresh
             .iter()
             .zip(&self.tail)

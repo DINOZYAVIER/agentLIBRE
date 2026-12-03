@@ -33,6 +33,16 @@ fn two_hearings_confirm_what_they_agree_on_and_the_rest_is_the_tail() {
 }
 
 #[test]
+fn an_empty_hearing_keeps_the_tail_of_the_one_before() {
+    // A short stretch heard as silence answers nothing for the tail; the
+    // words of the hearing before stand until a hearing speaks again.
+    let mut live = Live::default();
+    live.hear(0, &words("пришел и сел", 0), 2_000);
+    live.hear(0, &[], 3_000);
+    assert_eq!(text(&live), (String::new(), "пришел и сел".into()));
+}
+
+#[test]
 fn a_hearing_of_the_confirmed_again_adds_nothing_twice() {
     // The stretch is not cut yet: each hearing begins with the confirmed
     // words; by their times and the seam they are left out.
