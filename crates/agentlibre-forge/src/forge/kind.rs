@@ -696,6 +696,17 @@ mod tests {
     }
 
     #[test]
+    fn the_shipped_bench_verdicts_once() {
+        // AGL-165, D8: a run of the bench is told once, by the woken model.
+        let kinds = shipped();
+        let bench = kinds.get("bench").unwrap();
+        assert_eq!(bench.statuses, ["open", "passed", "failed", "dropped"]);
+        assert!(bench.allows("open", "passed") && bench.allows("open", "failed"));
+        assert!(bench.terminal("passed") && !bench.allows("passed", "open"));
+        assert_eq!(bench.prefix.as_deref(), Some("bench"));
+    }
+
+    #[test]
     fn the_shipped_trial_is_d1_to_d5() {
         let kinds = shipped();
         let trial = kinds.get("trial").unwrap();
