@@ -201,17 +201,17 @@
     "strata-rdna3": {
       "flake": false,
       "locked": {
-        "lastModified": 1794778913,
-        "narHash": "sha256-0qFULIBFCAN02qc17QrK/etl8sWay+UdHJY6f9pHSEI=",
+        "lastModified": 1796241574,
+        "narHash": "sha256-bW/4CsqlBK0Maxx4sBbH5y9yo5On7GX+oCSd0u6EYCA=",
         "owner": "nicejunjie",
         "repo": "Strata-rdna3",
-        "rev": "8b01b0c8512d388552e8601b3aff6753d05286e0",
+        "rev": "fd0d96d19f7644c000193e3d53402835baba513f",
         "type": "github"
       },
       "original": {
         "owner": "nicejunjie",
         "repo": "Strata-rdna3",
-        "rev": "8b01b0c8512d388552e8601b3aff6753d05286e0",
+        "rev": "fd0d96d19f7644c000193e3d53402835baba513f",
         "type": "github"
       }
     }

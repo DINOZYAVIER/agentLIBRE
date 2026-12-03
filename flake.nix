@@ -17,7 +17,7 @@
     flake = false;
   };
   inputs.strata-rdna3 = {
-    url = "github:nicejunjie/Strata-rdna3/8b01b0c8512d388552e8601b3aff6753d05286e0";
+    url = "github:nicejunjie/Strata-rdna3/fd0d96d19f7644c000193e3d53402835baba513f";
     flake = false;
   };
   inputs.strata-llama-cpp = {
