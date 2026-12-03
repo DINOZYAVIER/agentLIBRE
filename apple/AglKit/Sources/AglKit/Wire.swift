@@ -31,6 +31,16 @@ extension KeyedEncodingContainer where K == WireKey {
         try encode(value, forKey: WireKey(name))
     }
 
+    /// Nothing for `nil`, as serde's `skip_serializing_if = "Option::is_none"`.
+    mutating func some<T: Encodable>(_ value: T?, _ name: String) throws {
+        if let value { try encode(value, forKey: WireKey(name)) }
+    }
+
+    /// Nothing for an empty array, as serde's `skip_serializing_if = "Vec::is_empty"`.
+    mutating func many<T: Encodable>(_ values: [T], _ name: String) throws {
+        if !values.isEmpty { try encode(values, forKey: WireKey(name)) }
+    }
+
     /// `null` for `nil`, as serde writes `None`.
     mutating func opt<T: Encodable>(_ value: T?, _ name: String) throws {
         if let value {
