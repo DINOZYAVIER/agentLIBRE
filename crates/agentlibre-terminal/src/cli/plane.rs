@@ -88,7 +88,7 @@ fn act(
             plane.remove(&dir)?;
             tr!(lang, m::PLANE_TAKEN_OUT, directory = shown.display(), name = name)
         }
-        PlaneAction::Flow(verb) => flows(paths, cwd, &verb, lang)?,
+        PlaneAction::Flow { verb, plane } => flows(paths, cwd, &verb, plane.as_deref(), lang)?,
         PlaneAction::Delete { name, yes } => {
             let plane = PlaneFile::open(paths, &name)?;
             if !yes {
@@ -107,13 +107,18 @@ fn act(
 /// A verb of the flows of the planes of `cwd` (AGL-118, D2, D13, D17): a
 /// thin client of the daemon — each plane's verb is sent to the daemon and
 /// run on that plane's thread, refused when no session of it is open there.
+/// `--plane` (AGL-165, D11) speaks to that one plane wherever it is.
 fn flows(
     paths: &Paths,
     cwd: &Path,
     verb: &plane::flow::Verb,
+    plane: Option<&str>,
     lang: Lang,
 ) -> Result<String, Error> {
-    let planes = PlaneFile::of_directory(paths, cwd)?;
+    let planes = match plane {
+        Some(name) => vec![PlaneFile::open(paths, name)?],
+        None => PlaneFile::of_directory(paths, cwd)?,
+    };
     if planes.is_empty() {
         return Ok(tr!(lang, m::PLANE_NONE_HERE).to_string());
     }

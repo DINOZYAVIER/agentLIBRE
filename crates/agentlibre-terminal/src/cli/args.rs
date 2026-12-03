@@ -131,39 +131,58 @@ pub enum PlaneAction {
     Delete { name: String, yes: bool },
     /// `flow list|status|start|stop|reset [<flow>] | message <flow> <event>`
     /// (AGL-118, D2, D7, D21): the
-    /// plane of the current directory, the verb of the flow's own machine.
-    Flow(crate::plane::flow::Verb),
+    /// plane of the current directory, or `--plane`'s (AGL-165, D11); the
+    /// verb of the flow's own machine.
+    Flow { verb: crate::plane::flow::Verb, plane: Option<String> },
 }
 
 /// Reads the words after `plane flow` (AGL-118, D2, D7): the verb, and the
-/// flow's name where the verb needs one.
-fn flow_action(mut words: impl Iterator<Item = String>) -> Result<PlaneAction, Error> {
-    let verb = words.next().ok_or_else(|| Error::MissingValue("flow".into()))?;
-    let name = words.next();
+/// flow's name where the verb needs one. `--plane <name>` (AGL-165, D11)
+/// speaks to that plane and not the current directory's.
+fn flow_action(words: impl Iterator<Item = String>) -> Result<PlaneAction, Error> {
+    let mut rest: Vec<String> = Vec::new();
+    let mut plane: Option<String> = None;
+    let mut words = words;
+    while let Some(word) = words.next() {
+        if word == "--plane" {
+            if plane.is_some() {
+                return Err(Error::RepeatedOption(word));
+            }
+            plane = Some(words.next().ok_or_else(|| Error::MissingValue("--plane".into()))?);
+        } else {
+            rest.push(word);
+        }
+    }
+    let mut rest = rest.into_iter();
+    let verb = rest.next().ok_or_else(|| Error::MissingValue("flow".into()))?;
+    let name = rest.next();
     use crate::plane::flow::Verb;
     // `message <flow> <event>`: the one delivery verb of the nudges (D21).
     if verb == "message" {
-        let event = words.next().ok_or_else(|| Error::MissingValue("event".into()))?;
-        if let Some(extra) = words.next() {
+        let event = rest.next().ok_or_else(|| Error::MissingValue("event".into()))?;
+        if let Some(extra) = rest.next() {
             return Err(Error::UnknownOption(extra));
         }
-        return Ok(PlaneAction::Flow(Verb::Message {
-            name: name.ok_or_else(|| Error::MissingValue("message".into()))?,
-            event,
-        }));
+        return Ok(PlaneAction::Flow {
+            verb: Verb::Message { name: name.ok_or_else(|| Error::MissingValue("message".into()))?, event },
+            plane,
+        });
     }
-    if let Some(extra) = words.next() {
+    if let Some(extra) = rest.next() {
         return Err(Error::UnknownOption(extra));
     }
     let need = || name.clone().ok_or_else(|| Error::MissingValue(verb.clone()));
-    Ok(PlaneAction::Flow(match verb.as_str() {
-        "list" => Verb::List,
-        "start" => Verb::Start { name: need()? },
-        "stop" => Verb::Stop { name: need()? },
-        "status" => Verb::Status { name: need()? },
-        "reset" => Verb::Reset { name: need()? },
-        _ => return Err(Error::UnknownOption(verb)),
-    }))
+    Ok(PlaneAction::Flow {
+        verb: match verb.as_str() {
+            "list" => Verb::List,
+            "start" => Verb::Start { name: need()? },
+            "stop" => Verb::Stop { name: need()? },
+            "status" => Verb::Status { name: need()? },
+            "reset" => Verb::Reset { name: need()? },
+            _ => return Err(Error::UnknownOption(verb)),
+        },
+        plane,
+    })
 }
 
 /// Reads the words after `plane`.
@@ -665,11 +684,16 @@ mod tests {
         use crate::plane::flow::Verb;
         assert_eq!(
             parse_strs(&["plane", "flow", "status", "build"]).unwrap(),
-            Command::Plane(PlaneAction::Flow(Verb::Status { name: "build".into() }))
+            Command::Plane(PlaneAction::Flow { verb: Verb::Status { name: "build".into() }, plane: None })
         );
         assert_eq!(
             parse_strs(&["plane", "flow", "list"]).unwrap(),
-            Command::Plane(PlaneAction::Flow(Verb::List))
+            Command::Plane(PlaneAction::Flow { verb: Verb::List, plane: None })
+        );
+        // AGL-165, D11: `--plane` names the plane, not the directory.
+        assert_eq!(
+            parse_strs(&["plane", "flow", "--plane", "game", "status", "bench"]).unwrap(),
+            Command::Plane(PlaneAction::Flow { verb: Verb::Status { name: "bench".into() }, plane: Some("game".into()) })
         );
         assert!(matches!(
             parse_strs(&["plane", "flow", "start"]),

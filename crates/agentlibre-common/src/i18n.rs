@@ -354,10 +354,12 @@ Search (`search` of the user's settings.nix):
     pub const HELP_PLANE_USAGE: Msg = Msg {
         en: "agl plane new <name> [--empty]|list|show [<name>]|rename <old> <new>\n\
              agl plane add|remove <name> [<dir>]|delete <name> [--yes]\n\
-             agl plane flow list|status|start|stop|reset [<flow>]",
+             agl plane flow [--plane <name>] list|status|start|stop|reset [<flow>]\n\
+             agl plane flow [--plane <name>] message <flow> <event>",
         uk: "agl plane new <назва> [--empty]|list|show [<назва>]|rename <стара> <нова>\n\
              agl plane add|remove <назва> [<тека>]|delete <назва> [--yes]\n\
-             agl plane flow list|status|start|stop|reset [<flow>]",
+             agl plane flow [--plane <назва>] list|status|start|stop|reset [<flow>]\n\
+             agl plane flow [--plane <назва>] message <flow> <event>",
     };
 
     /// The section of `agl plane` in the help (AGL-077, D11).
@@ -378,6 +380,9 @@ settings and Functions, and any directories; `planes/<name>/` of the data):
   plane flow start <flow>       go on with the flow; `stop` leaves it where it
                                 stood, `status` answers from its journal,
                                 `reset` begins again and keeps the old journal
+  plane flow message <flow> <event>  deliver a nudge the state waits for
+  --plane <name>                with `flow`: that plane, not the current
+                                directory's
   agl --plane <name>            a run in the plane",
         uk: "\
 Plane (де йде робота над проєктом: його сесії, forge, пам'ять, налаштування
@@ -395,6 +400,8 @@ Plane (де йде робота над проєктом: його сесії, fo
   plane flow start <flow>        рухатися flow; `stop` лишає його на місці,
                                  `status` відповідає з журналу, `reset`
                                  починає знову й ховає старий журнал
+  plane flow message <flow> <event>  доставити nudge, на який чекає стан
+  --plane <назва>                з `flow`: той plane, а не поточної теки
   agl --plane <назва>            запуск у plane",
     };
 
