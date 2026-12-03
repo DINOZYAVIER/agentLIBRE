@@ -147,6 +147,11 @@
         inherit version;
         inherit src;
         cargoLock.lockFile = ./Cargo.lock;
+        # The VAD of the dictation links the system's onnxruntime, and
+        # takes it dynamically (AGL-171, D2).
+        buildInputs = [ pkgs.onnxruntime ];
+        ORT_LIB_LOCATION = pkgs.onnxruntime;
+        ORT_PREFER_DYNAMIC_LINK = "1";
         nativeBuildInputs = [ pkgs.makeWrapper ];
         # The tests make git repositories of their own, the agent's bash
         # runs tmux in one of them, and they evaluate Functions and settings
@@ -262,6 +267,10 @@
           pkgs.rustfmt
           pkgs.git
         ];
+        # The VAD's onnxruntime, as the package links it (AGL-171, D2).
+        buildInputs = [ pkgs.onnxruntime ];
+        ORT_LIB_LOCATION = pkgs.onnxruntime;
+        ORT_PREFER_DYNAMIC_LINK = "1";
         AGENTLIBRE_TOOLS = "${tools}/bin";
         AGENTLIBRE_FUNCTIONS = "${functions}";
         # The checkout's built-ins, so a change of them is seen without a

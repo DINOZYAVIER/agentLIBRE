@@ -43,6 +43,17 @@ pub trait Recording: Send {
     fn audio_from(&self, _from_ms: u64) -> Vec<u8> {
         Vec::new()
     }
+    /// The samples taken in so far, 16 kHz mono, for the VAD to listen
+    /// as they grow (AGL-171); empty when the mode is not live.
+    fn pcm(&self) -> &[i16] {
+        &[]
+    }
+    /// A 16 kHz mono WAV of the recording from `from_ms` to `to_ms`
+    /// (AGL-171, D1): the window of a phrase, its silence past the edge
+    /// left out.
+    fn audio_range(&self, _from_ms: u64, _to_ms: u64) -> Vec<u8> {
+        Vec::new()
+    }
     /// Ends it and returns the WAV.
     fn stop(self: Box<Self>) -> Result<Vec<u8>, Error>;
     /// Ends it and keeps nothing.
@@ -354,6 +365,16 @@ impl Recording for Ffmpeg {
     fn audio_from(&self, from_ms: u64) -> Vec<u8> {
         let from = ((from_ms * 16) as usize).min(self.full.len());
         wav16k(&self.full[from..])
+    }
+
+    fn pcm(&self) -> &[i16] {
+        &self.full
+    }
+
+    fn audio_range(&self, from_ms: u64, to_ms: u64) -> Vec<u8> {
+        let from = ((from_ms * 16) as usize).min(self.full.len());
+        let to = ((to_ms * 16) as usize).clamp(from, self.full.len());
+        wav16k(&self.full[from..to])
     }
 
     fn stop(mut self: Box<Self>) -> Result<Vec<u8>, Error> {

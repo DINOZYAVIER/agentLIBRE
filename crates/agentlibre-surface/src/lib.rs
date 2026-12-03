@@ -13,6 +13,7 @@ mod error;
 pub mod record;
 pub mod records;
 pub mod speed;
+pub mod vad;
 pub mod words;
 
 pub use error::{Error, client_message};

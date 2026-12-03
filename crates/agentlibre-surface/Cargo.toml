@@ -13,6 +13,9 @@ agentlibre-client = { path = "../agentlibre-client" }
 agentlibre-common = { path = "../agentlibre-common" }
 agentlibre-proto = { path = "../agentlibre-proto" }
 libc = "0.2"
+# The VAD of the dictation (AGL-171, D2): against the system's
+# onnxruntime, no downloaded binaries and no tls of its own.
+ort = { version = "2.0.0-rc.15", default-features = false, features = ["std"] }
 
 [dev-dependencies]
 agentlibre-common = { path = "../agentlibre-common", features = ["testutil"] }
