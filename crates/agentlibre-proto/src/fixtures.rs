@@ -133,10 +133,29 @@ fn requests() -> Vec<Request> {
             }],
         },
         Request::Transcribe {
-            dir: "/home/u/repos/p".into(),
-            plane: Some("work".into()),
+            session: "s".into(),
             audio: audio(),
+            prompt: None,
         },
+        Request::Transcribe {
+            session: "s".into(),
+            audio: audio(),
+            prompt: Some("и дальше".into()),
+        },
+        Request::Queue { session: "s".into() },
+        Request::Unqueue {
+            session: "s".into(),
+            target: UnqueueTarget::One { id: 7 },
+        },
+        Request::Unqueue {
+            session: "s".into(),
+            target: UnqueueTarget::All,
+        },
+        Request::End {
+            session: "s".into(),
+            reason: EndReason::Hup,
+        },
+        Request::DaemonRestart,
         Request::Answer {
             question: 3,
             answer: Some("y".into()),
@@ -147,6 +166,74 @@ fn requests() -> Vec<Request> {
         },
         Request::Close { session: "s".into() },
         Request::History { session: "s".into() },
+        Request::Flow {
+            plane: "work".into(),
+            verb: FlowVerb::List,
+        },
+        Request::Flow {
+            plane: "work".into(),
+            verb: FlowVerb::Start { name: "build".into() },
+        },
+        Request::Flow {
+            plane: "work".into(),
+            verb: FlowVerb::Stop { name: "build".into() },
+        },
+        Request::Flow {
+            plane: "work".into(),
+            verb: FlowVerb::Status { name: "build".into() },
+        },
+        Request::Flow {
+            plane: "work".into(),
+            verb: FlowVerb::Reset { name: "build".into() },
+        },
+        Request::Flow {
+            plane: "work".into(),
+            verb: FlowVerb::Message {
+                name: "build".into(),
+                event: "go".into(),
+            },
+        },
+        Request::Past {
+            dir: Some("/home/u/repos/p".into()),
+            plane: None,
+            limit: 20,
+        },
+        Request::Past {
+            dir: None,
+            plane: Some("work".into()),
+            limit: 5,
+        },
+        Request::Planes {
+            dir: "/home/u/repos/p".into(),
+            name: Some("work".into()),
+        },
+        Request::Functions {
+            dir: "/home/u/repos/p".into(),
+            plane: None,
+        },
+        Request::Function {
+            dir: "/home/u/repos/p".into(),
+            plane: Some("work".into()),
+            verb: FunctionVerb::Show { name: "coder".into() },
+        },
+        Request::Function {
+            dir: "/home/u/repos/p".into(),
+            plane: None,
+            verb: FunctionVerb::Check { name: "coder".into() },
+        },
+        Request::Function {
+            dir: "/home/u/repos/p".into(),
+            plane: None,
+            verb: FunctionVerb::New {
+                name: "twin".into(),
+                from: "coder".into(),
+            },
+        },
+        Request::Function {
+            dir: "/home/u/repos/p".into(),
+            plane: None,
+            verb: FunctionVerb::Delete { name: "twin".into() },
+        },
     ]
 }
 
@@ -169,14 +256,27 @@ fn request_name(request: &Request) -> &'static str {
         Request::Answer { .. } => "answer",
         Request::Close { .. } => "close",
         Request::History { .. } => "history",
+        Request::Queue { .. } => "queue",
+        Request::Unqueue { .. } => "unqueue",
+        Request::End { .. } => "end",
+        Request::DaemonRestart => "daemon_restart",
+        Request::Flow { .. } => "flow",
+        Request::Past { .. } => "past",
+        Request::Planes { .. } => "planes",
+        Request::Functions { .. } => "functions",
+        Request::Function { .. } => "function",
     }
 }
 
-const REQUESTS: usize = 17;
+const REQUESTS: usize = 26;
 
 fn events() -> Vec<Event> {
     vec![
         Event::User("что в этой папке?".into()),
+        Event::Wake {
+            flow: "build".into(),
+            text: "the build is red".into(),
+        },
         Event::State("plan".into()),
         Event::Thinking("let me look".into()),
         Event::Call {
@@ -186,6 +286,7 @@ fn events() -> Vec<Event> {
                 name: "bash".into(),
                 args: vec![("command".into(), Value::Text("ls".into())), ("timeout".into(), Value::Int(-5))],
             },
+            summary: Some("ls".into()),
         },
         Event::Call {
             text: None,
@@ -194,6 +295,7 @@ fn events() -> Vec<Event> {
                 name: "read".into(),
                 args: vec![],
             },
+            summary: None,
         },
         Event::Result {
             id: "c1".into(),
@@ -267,6 +369,9 @@ fn events() -> Vec<Event> {
         Event::Stop(StopReason::ServerError),
         Event::Stop(StopReason::Interrupted),
         Event::Stop(StopReason::StirLimit),
+        Event::End(EndReason::Eof),
+        Event::End(EndReason::Eio),
+        Event::End(EndReason::Hup),
         Event::Memory {
             name: "editor".into(),
             kind: MemoryKind::Added,
@@ -331,6 +436,14 @@ fn events() -> Vec<Event> {
             failed: true,
             output: Some("no server".into()),
         }),
+        Event::System {
+            text: "llama-server: loading".into(),
+            failed: false,
+        },
+        Event::System {
+            text: "the session pushed another out of the engine".into(),
+            failed: true,
+        },
     ]
 }
 
@@ -350,10 +463,13 @@ fn event_name(event: &Event) -> &'static str {
         Event::Media(_) => "media",
         Event::Compact { .. } => "compact",
         Event::Command(_) => "command",
+        Event::Wake { .. } => "wake",
+        Event::End(_) => "end",
+        Event::System { .. } => "system",
     }
 }
 
-const EVENTS: usize = 14;
+const EVENTS: usize = 17;
 
 fn phases() -> Vec<Phase> {
     vec![
@@ -429,6 +545,9 @@ fn reports() -> Vec<Report> {
             stirred: false,
             reasoning: "high".into(),
         }),
+        Report::Inbox(2),
+        Report::Auto(30),
+        Report::Auto(0),
     ]);
     // Every phase as `from`, every event of a phase as `event`.
     let phases = phases();
@@ -462,13 +581,15 @@ fn report_name(report: &Report) -> &'static str {
         Report::PromptRead(_) => "prompt_read",
         Report::StepStarted(_) => "step_started",
         Report::Transition(_) => "transition",
+        Report::Inbox(_) => "inbox",
+        Report::Auto(_) => "auto",
     }
 }
 
-const REPORTS: usize = 16;
+const REPORTS: usize = 18;
 
-fn said() -> Said {
-    Said {
+fn text() -> Text {
+    Text {
         lines: vec![
             Told::Output("o".into()),
             Told::Notice("n".into()),
@@ -543,11 +664,144 @@ fn replies() -> Vec<Reply> {
         Reply::Sessions { sessions: vec![] },
         Reply::Transcribed {
             text: "что в этой папке?".into(),
+            words: vec![
+                Word {
+                    text: "что".into(),
+                    start_ms: 0,
+                    end_ms: 320,
+                },
+                Word {
+                    text: " в".into(),
+                    start_ms: 320,
+                    end_ms: 410,
+                },
+            ],
+        },
+        Reply::Transcribed {
+            text: String::new(),
+            words: vec![],
         },
         Reply::History {
             session: id.into(),
             events: events(),
+            transitions: vec![
+                PhaseTime {
+                    turn: 1,
+                    step: 1,
+                    from: "prefill".into(),
+                    to: "thinking".into(),
+                    event: "first_thinking".into(),
+                    ms: 912,
+                    tokens: Some(2000),
+                    tool: None,
+                },
+                PhaseTime {
+                    turn: 1,
+                    step: 1,
+                    from: "running".into(),
+                    to: "prefill".into(),
+                    event: "tool_end".into(),
+                    ms: 40,
+                    tokens: None,
+                    tool: Some("bash".into()),
+                },
+            ],
+            writing: Writing {
+                thinking: "and then".into(),
+                text: "**Гот".into(),
+            },
         },
+        Reply::History {
+            session: id.into(),
+            events: vec![],
+            transitions: vec![],
+            writing: Writing::default(),
+        },
+        Reply::Text {
+            plane: "work".into(),
+            said: text(),
+        },
+        Reply::Past {
+            sessions: vec![
+                PastSession {
+                    id: id.into(),
+                    time: "2026-11-17 12:00".into(),
+                    name: Some("bridge".into()),
+                    first: "что в этой папке?".into(),
+                    workspace: "/home/u/repos/p".into(),
+                    plane: Some("work".into()),
+                },
+                PastSession {
+                    id: "20261116-090000-cd34".into(),
+                    time: "2026-11-16 09:00".into(),
+                    name: None,
+                    first: "hi".into(),
+                    workspace: "/home/u".into(),
+                    plane: None,
+                },
+            ],
+        },
+        Reply::Planes {
+            planes: vec!["work".into()],
+        },
+        Reply::Functions {
+            functions: vec![
+                FunctionEntry {
+                    name: "coder".into(),
+                    source: FunctionSource::Plane,
+                    shadows: vec![FunctionSource::User, FunctionSource::BuiltIn],
+                    kind: "strata".into(),
+                    model: Some("qwen".into()),
+                    description: Some("writes code".into()),
+                    error: None,
+                    current: true,
+                },
+                FunctionEntry {
+                    name: "broken".into(),
+                    source: FunctionSource::Workspace,
+                    shadows: vec![],
+                    kind: String::new(),
+                    model: None,
+                    description: None,
+                    error: Some("no model".into()),
+                    current: false,
+                },
+            ],
+        },
+        Reply::Function(FunctionView {
+            name: "coder".into(),
+            path: "/home/u/.config/agentLIBRE/functions/coder.nix".into(),
+            text: Some("{ }".into()),
+            load: Some(FunctionLoad {
+                kind: "strata".into(),
+                model: Some("qwen".into()),
+                context: Some(32768),
+            }),
+        }),
+        Reply::Function(FunctionView {
+            name: "twin".into(),
+            path: "/home/u/repos/p/functions/twin.nix".into(),
+            text: None,
+            load: None,
+        }),
+        Reply::Inbox {
+            session: id.into(),
+            entries: vec![
+                InboxMessage {
+                    id: 7,
+                    text: "и ещё".into(),
+                },
+                InboxMessage {
+                    id: 8,
+                    text: "stop after this".into(),
+                },
+            ],
+        },
+        Reply::Inbox {
+            session: id.into(),
+            entries: vec![],
+        },
+        Reply::Entered { session: id.into() },
     ];
     replies.extend(reports().into_iter().map(|report| sent(Sent::Report(report))));
     replies.extend([
@@ -555,6 +809,15 @@ fn replies() -> Vec<Reply> {
         sent(Sent::Context(32768)),
         sent(Sent::Stored([1, 0, 2])),
         sent(Sent::Over),
+        sent(Sent::Flow(FlowNotice {
+            plane: "work".into(),
+            flow: "build".into(),
+            state: "broken".into(),
+            from: Some("check".into()),
+            text: Some("build broken".into()),
+            critical: true,
+        })),
+        sent(Sent::Notice("two sessions push each other out of the engine".into())),
         done(
             Done {
                 turn: Some(Ok(TurnEnd::Answer("**Готово**".into()))),
@@ -586,7 +849,7 @@ fn replies() -> Vec<Reply> {
             Done {
                 turn: None,
                 why: None,
-                said: Some(Ok(said())),
+                said: Some(Ok(text())),
                 session: session_view(),
             },
             true,
@@ -628,10 +891,17 @@ fn reply_name(reply: &Reply) -> &'static str {
         Reply::Sent { .. } => "sent",
         Reply::Done { .. } => "done",
         Reply::Question { .. } => "question",
+        Reply::Text { .. } => "text",
+        Reply::Past { .. } => "past",
+        Reply::Planes { .. } => "planes",
+        Reply::Functions { .. } => "functions",
+        Reply::Function(_) => "function",
+        Reply::Inbox { .. } => "inbox",
+        Reply::Entered { .. } => "entered",
     }
 }
 
-const REPLIES: usize = 10;
+const REPLIES: usize = 17;
 
 fn sent_name(sent: &Sent) -> &'static str {
     match sent {
@@ -640,10 +910,12 @@ fn sent_name(sent: &Sent) -> &'static str {
         Sent::Context(_) => "context",
         Sent::Stored(_) => "stored",
         Sent::Over => "over",
+        Sent::Flow(_) => "flow",
+        Sent::Notice(_) => "notice",
     }
 }
 
-const SENTS: usize = 5;
+const SENTS: usize = 7;
 
 fn names<T>(items: &[T], name: fn(&T) -> &'static str) -> BTreeSet<&'static str> {
     items.iter().map(name).collect()
