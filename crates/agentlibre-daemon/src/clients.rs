@@ -78,6 +78,11 @@ impl Daemon {
         match request {
             Request::Hello { .. } => Some(Reply::Ok),
             Request::Open(open) => {
+                // AGL-165, D1: an open asks the engine to start; a parked
+                // engine is refused the same word as a line (D7).
+                if let Some((plane, flow)) = self.parked_any() {
+                    return refused(Error::EngineParked { plane, flow });
+                }
                 thread::spawn(move || {
                     let start = open.start_server;
                     match self.open(client, lang, open, true) {
