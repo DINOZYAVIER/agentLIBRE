@@ -197,7 +197,7 @@ fn a_request_not_allowed_closes_with_1008_and_never_reaches_the_daemon() {
     let daemon = fake_daemon(&bridge.socket);
     let mut client = connect(&bridge, Some(&bridge.token)).unwrap();
     client
-        .send(Message::text(r#"{"request":"new","session":"s"}"#))
+        .send(Message::text(r#"{"request":"daemon_restart"}"#))
         .unwrap();
     let code = loop {
         match client.read() {

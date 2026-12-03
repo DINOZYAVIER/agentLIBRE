@@ -1,6 +1,8 @@
-//! The requests a device may send (D9): what the first version of the apps
-//! needs, and `open` only to resume a session — no new session in a
-//! directory the phone names.
+//! The requests a device may send (D9): what the apps need, and `open` only
+//! to resume a session — no new session in a directory the phone names.
+//! AGL-173 D7 adds the REPL's commands of a session the apps take: `/new`
+//! on its plane, `/rename`, `/compact`, the run's inbox, `/memory` and
+//! `/remember`.
 
 use agentlibre_proto::Request;
 
@@ -20,23 +22,23 @@ pub fn allowed(request: &Request) -> bool {
         | Request::Transcribe { prompt: None, .. }
         | Request::Close { .. }
         // The list of the past alone, of AGL-126's requests (its D5).
-        | Request::Past { .. } => true,
-        Request::Open(open) => open.resume.is_some(),
-        Request::Remember { .. }
-        | Request::Remove { .. }
-        | Request::Look { .. }
-        | Request::Rename { .. }
+        | Request::Past { .. }
+        // A session's own commands (AGL-173, D7).
         | Request::New { .. }
+        | Request::Rename { .. }
         | Request::Compact { .. }
-        | Request::Record { .. }
+        | Request::Queue { .. }
+        | Request::Unqueue { .. }
+        | Request::Look { .. }
+        | Request::Remove { .. }
+        | Request::Remember { .. } => true,
+        Request::Open(open) => open.resume.is_some(),
+        Request::Record { .. }
         | Request::Transcribe { prompt: Some(_), .. }
         | Request::Flow { .. }
         | Request::Planes { .. }
         | Request::Functions { .. }
         | Request::Function { .. }
-        // The inbox of a run has no panel on a device yet (AGL-145).
-        | Request::Queue { .. }
-        | Request::Unqueue { .. }
         // The daemon's own death is no device's command (AGL-147, D3).
         | Request::DaemonRestart
         // A device has no terminal to lose (AGL-154, D1).
@@ -47,7 +49,7 @@ pub fn allowed(request: &Request) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use agentlibre_proto::{Attached, FunctionVerb, Look, MediaKind, Open, VERSION};
+    use agentlibre_proto::{Attached, FlowVerb, FunctionVerb, Look, MediaKind, Open, UnqueueTarget, VERSION};
 
     fn audio() -> Attached {
         Attached {
@@ -119,36 +121,51 @@ mod tests {
     }
 
     #[test]
-    fn a_new_session_and_the_memory_are_refused() {
+    fn a_sessions_own_commands_go_on() {
+        // AGL-173, D7.
         let s = || "s".to_owned();
         for request in [
-            Request::Open(Open {
-                dir: "/etc".into(),
-                ..Open::default()
-            }),
+            Request::New { session: s() },
+            Request::Rename {
+                session: s(),
+                name: "n".into(),
+            },
+            Request::Compact {
+                session: s(),
+                reasoning: None,
+            },
+            Request::Queue { session: s() },
+            Request::Unqueue {
+                session: s(),
+                target: UnqueueTarget::All,
+            },
+            Request::Look {
+                session: s(),
+                look: Look::List,
+            },
+            Request::Remove {
+                session: s(),
+                name: "n".into(),
+            },
             Request::Remember {
                 session: s(),
                 name: "n".into(),
                 text: "t".into(),
                 workspace: false,
             },
-            Request::Remove {
-                session: s(),
-                name: "n".into(),
-            },
-            Request::Look {
-                session: s(),
-                look: Look::List,
-            },
-            Request::Rename {
-                session: s(),
-                name: "n".into(),
-            },
-            Request::New { session: s() },
-            Request::Compact {
-                session: s(),
-                reasoning: None,
-            },
+        ] {
+            assert!(allowed(&request), "{request:?}");
+        }
+    }
+
+    #[test]
+    fn a_session_elsewhere_the_functions_and_the_flows_are_refused() {
+        let s = || "s".to_owned();
+        for request in [
+            Request::Open(Open {
+                dir: "/etc".into(),
+                ..Open::default()
+            }),
             Request::Record {
                 session: s(),
                 lines: Vec::new(),
@@ -166,6 +183,11 @@ mod tests {
                 plane: None,
                 verb: FunctionVerb::Delete { name: "f".into() },
             },
+            Request::Flow {
+                plane: "p".into(),
+                verb: FlowVerb::List,
+            },
+            Request::DaemonRestart,
         ] {
             assert!(!allowed(&request), "{request:?}");
         }
