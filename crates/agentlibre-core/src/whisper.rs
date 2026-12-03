@@ -3,9 +3,11 @@
 //! is `agentLIBRE-whisper-server-<key>`, started the way llama-server is. A
 //! dictation goes to the model instead when it hears (AGL-051).
 
+use std::collections::HashMap;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::Mutex;
 
 use crate::attach::Transcriber;
 use crate::backend::Backend;
@@ -91,10 +93,6 @@ pub struct WhisperServer {
     pub private_ca: Option<String>,
     pub model: String,
     pub args: Vec<String>,
-    /// The language the server heard on the first request (AGL-122): from
-    /// then on it goes with every request, and whisper stops hearing it
-    /// over again — the detection costs the human three seconds a time.
-    pub heard: std::sync::OnceLock<String>,
 }
 
 impl WhisperServer {
@@ -121,7 +119,6 @@ impl WhisperServer {
             private_ca: settings.private_ca.clone(),
             model: model.clone(),
             args: settings.args.clone().unwrap_or_default(),
-            heard: std::sync::OnceLock::new(),
         })
     }
 }
@@ -243,10 +240,28 @@ pub struct Segment {
 }
 
 /// What `wav` (16 kHz mono) says, by the whisper server at `url`.
+/// The language each whisper server has heard (AGL-122, D11): from the
+/// first answer that names one at the address, every request there says
+/// it up front, and whisper stops hearing the language over again — the
+/// detection costs the human three seconds a time.
+static HEARD: std::sync::LazyLock<Mutex<HashMap<String, String>>> =
+    std::sync::LazyLock::new(|| Mutex::new(HashMap::new()));
+
+/// The language heard from the server at `url`, if any.
+fn heard(url: &str) -> Option<String> {
+    let map = HEARD.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    map.get(url).cloned()
+}
+
+/// The language named by an answer of the server at `url`.
+fn remember(url: &str, language: &str) {
+    let mut map = HEARD.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    map.insert(url.to_owned(), language.to_owned());
+}
+
 pub fn transcribe(
     url: &str,
     private_ca: Option<&str>,
-    heard: &std::sync::OnceLock<String>,
     prompt: Option<&str>,
     wav: &[u8],
 ) -> Result<Heard, error::Error> {
@@ -256,14 +271,14 @@ pub fn transcribe(
     // D3); once the language is known it goes with every request, and
     // whisper stops hearing it over again (AGL-122, D11), nor weighs every
     // language for the answer.
-    let language = heard.get();
+    let language = heard(url);
     let mut fields: Vec<(&str, &str)> = vec![
         ("response_format", "verbose_json"),
         ("token_timestamps", "true"),
         ("no_language_probabilities", "true"),
         ("temperature", "0.0"),
     ];
-    if let Some(language) = language {
+    if let Some(language) = language.as_deref() {
         fields.push(("language", language));
     }
     // The tail of what came before, so the rest of a dictation keeps its
@@ -311,7 +326,7 @@ pub fn transcribe(
         return Err(fail(error.into()).into());
     }
     if let Some(detected) = json["language"].as_str() {
-        let _ = heard.set(detected.to_owned());
+        remember(url, detected);
     }
     let text = json["text"]
         .as_str()
@@ -468,7 +483,7 @@ impl Voice {
         }
         let server = self.server()?;
         ensure(&server, &self.models, self.path_var.clone(), say, self.lang)?;
-        transcribe(&server.url, server.private_ca.as_deref(), &server.heard, prompt, wav)
+        transcribe(&server.url, server.private_ca.as_deref(), prompt, wav)
     }
 }
 
@@ -484,14 +499,14 @@ impl Transcriber for Autostart {
         let server = WhisperServer::of(&self.project, &self.whisper, &self.user_path)?;
         ensure(&server, &self.models, self.path_var.clone(), say, self.lang)?;
         say(&tr!(self.lang, m::TRANSCRIBING, name = source.name));
-        transcribe(&server.url, server.private_ca.as_deref(), &server.heard, None, &wav)
+        transcribe(&server.url, server.private_ca.as_deref(), None, &wav)
             .map(|heard| heard.text)
     }
 
     fn hear(&self, wav: &[u8], prompt: Option<&str>) -> Result<Heard, error::Error> {
         let server = WhisperServer::of(&self.project, &self.whisper, &self.user_path)?;
         ensure(&server, &self.models, self.path_var.clone(), &mut |_| {}, self.lang)?;
-        transcribe(&server.url, server.private_ca.as_deref(), &server.heard, prompt, wav)
+        transcribe(&server.url, server.private_ca.as_deref(), prompt, wav)
     }
 }
 
@@ -666,7 +681,6 @@ mod tests {
             private_ca: None,
             model: "w.bin".into(),
             args: vec!["-t".into(), "12".into(), "-l".into(), "uk".into()],
-            heard: std::sync::OnceLock::new(),
         };
         let args = systemd_run_args(
             &server,
@@ -739,10 +753,56 @@ mod tests {
         (url, handle)
     }
 
+    /// The URL of a two-request fake server and its thread, which gives
+    /// back both requests in their order.
+    type TwoReplies = (String, std::thread::JoinHandle<(Vec<u8>, Vec<u8>)>);
+
+    /// A two-request HTTP server that answers `first`, then `second`;
+    /// returns the URL and both requests in their order.
+    fn two_replies(first: &'static str, second: &'static str) -> TwoReplies {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let handle = std::thread::spawn(move || {
+            let mut requests = Vec::new();
+            for reply in [first, second] {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut request = Vec::new();
+                let mut buffer = [0u8; 4096];
+                loop {
+                    let n = stream.read(&mut buffer).unwrap_or(0);
+                    request.extend_from_slice(&buffer[..n]);
+                    let text = String::from_utf8_lossy(&request).to_string();
+                    if let Some(end) = text.find("\r\n\r\n") {
+                        let length = text[..end]
+                            .lines()
+                            .find_map(|line| line.to_lowercase().strip_prefix("content-length: ").and_then(|v| v.trim().parse::<usize>().ok()))
+                            .unwrap_or(0);
+                        if request.len() >= end + 4 + length {
+                            break;
+                        }
+                    }
+                    if n == 0 {
+                        break;
+                    }
+                }
+                let _ = write!(
+                    stream,
+                    "HTTP/1.1 200 X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reply}",
+                    reply.len()
+                );
+                requests.push(request);
+            }
+            let second = requests.pop().unwrap();
+            (requests.pop().unwrap(), second)
+        });
+        (url, handle)
+    }
+
     #[test]
     fn the_audio_goes_as_a_multipart_form_and_the_text_comes_back_trimmed() {
         let (url, handle) = one_reply(200, "{\"text\":\" And so my fellow Americans,\\n ask not\\n\"}");
-        let heard = transcribe(&url, None, &std::sync::OnceLock::new(), None, b"RIFFwav").unwrap();
+        let heard = transcribe(&url, None, None, b"RIFFwav").unwrap();
         assert_eq!(heard.text, "And so my fellow Americans, ask not");
         assert!(heard.words.is_empty());
         let request = String::from_utf8_lossy(&handle.join().unwrap()).to_string();
@@ -757,25 +817,25 @@ mod tests {
 
     #[test]
     fn a_heard_language_goes_with_every_request_afterwards() {
-        // AGL-122: the server names its language once, every request
-        // after that says it up front and saves the three-second
-        // re-hearing.
-        let heard = std::sync::OnceLock::new();
-        let (url, handle) = one_reply(200, "{\"text\":\" hi\",\"language\":\"russian\"}");
-        transcribe(&url, None, &heard, None, b"x").unwrap();
-        handle.join().unwrap();
-        assert_eq!(heard.get().map(String::as_str), Some("russian"));
-        let (url, handle) = one_reply(200, "{\"text\":\" again\"}");
-        transcribe(&url, None, &heard, None, b"x").unwrap();
-        let request = String::from_utf8_lossy(&handle.join().unwrap()).to_string();
-        assert!(request.contains("name=\"language\"\r\n\r\nrussian"), "{request}");
-        assert!(request.contains("name=\"response_format\"\r\n\r\nverbose_json"));
+        // AGL-122, D11: the server names its language once, every request
+        // to that address after that says it up front and saves the
+        // three-second re-hearing.
+        let (url, handle) =
+            two_replies("{\"text\":\" hi\",\"language\":\"russian\"}", "{\"text\":\" again\"}");
+        transcribe(&url, None, None, b"x").unwrap();
+        transcribe(&url, None, None, b"x").unwrap();
+        let (first, second) = handle.join().unwrap();
+        let first = String::from_utf8_lossy(&first).to_string();
+        let second = String::from_utf8_lossy(&second).to_string();
+        assert!(!first.contains("name=\"language\""), "{first}");
+        assert!(second.contains("name=\"language\"\r\n\r\nrussian"), "{second}");
+        assert!(second.contains("name=\"response_format\"\r\n\r\nverbose_json"));
     }
 
     #[test]
     fn the_prompt_goes_with_the_audio() {
         let (url, handle) = one_reply(200, "{\"text\":\" more\"}");
-        transcribe(&url, None, &std::sync::OnceLock::new(), Some("said before"), b"x").unwrap();
+        transcribe(&url, None, Some("said before"), b"x").unwrap();
         let request = String::from_utf8_lossy(&handle.join().unwrap()).to_string();
         assert!(request.contains("name=\"prompt\"\r\n\r\nsaid before"), "{request}");
     }
@@ -822,11 +882,11 @@ mod tests {
     #[test]
     fn a_whisper_error_is_an_error_with_its_text() {
         let (url, handle) = one_reply(500, "{\"error\":\"boom\"}");
-        let error = transcribe(&url, None, &std::sync::OnceLock::new(), None, b"x").unwrap_err();
+        let error = transcribe(&url, None, None, b"x").unwrap_err();
         handle.join().unwrap();
         assert!(matches!(&error, error::Error::Whisper(Error::Transcribe { detail, .. }) if detail.contains("500") && detail.contains("boom")));
         let (url, handle) = one_reply(200, "{\"error\":\"no audio\"}");
-        let error = transcribe(&url, None, &std::sync::OnceLock::new(), None, b"x").unwrap_err();
+        let error = transcribe(&url, None, None, b"x").unwrap_err();
         handle.join().unwrap();
         assert!(matches!(&error, error::Error::Whisper(Error::Transcribe { detail, .. }) if detail == "no audio"));
     }
