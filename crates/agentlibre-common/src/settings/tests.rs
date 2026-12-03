@@ -101,7 +101,7 @@ fn user_file() {
 
 #[test]
 fn the_whisper_table() {
-    let loaded = user_of(r#"whisper = { url = "http://127.0.0.1:18082"; model = "w.bin"; args = [ "-t" "12" ]; };"#)
+    let loaded = user_of(r#"whisper = { url = "http://127.0.0.1:18082"; model = "w.bin"; vad_model = "v.onnx"; args = [ "-t" "12" ]; };"#)
         .unwrap()
         .whisper;
     assert_eq!(
@@ -109,6 +109,7 @@ fn the_whisper_table() {
         WhisperFile {
             url: Some("http://127.0.0.1:18082".into()),
             model: Some("w.bin".into()),
+            vad_model: Some("v.onnx".into()),
             args: Some(vec!["-t".into(), "12".into()]),
             private_ca: None,
         }

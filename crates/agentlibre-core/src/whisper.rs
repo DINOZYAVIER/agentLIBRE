@@ -524,7 +524,7 @@ mod tests {
             url: Some("http://127.0.0.1:18081".into()),
             model: Some("w.bin".into()),
             args: Some(vec!["-t".into(), "12".into()]),
-            private_ca: None,
+            ..WhisperFile::default()
         });
         let server = WhisperServer::of(&ws, &settings, Path::new("/c/settings.nix")).unwrap();
         assert_eq!(server.unit, "agentLIBRE-whisper-server-60af300abea6");
@@ -562,8 +562,7 @@ mod tests {
         voice.settings = WhisperFile {
             url: Some("http://127.0.0.1:18081".into()),
             model: Some("w.bin".into()),
-            args: None,
-            private_ca: None,
+            ..WhisperFile::default()
         };
         assert!(voice.ready().is_ok());
     }

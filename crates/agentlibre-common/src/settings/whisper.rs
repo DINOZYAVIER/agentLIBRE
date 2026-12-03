@@ -17,6 +17,9 @@ pub struct WhisperFile {
     /// A weights file (AGL-039, D24): a file name in the weights folders
     /// or an absolute path.
     pub model: Option<String>,
+    /// The VAD model of the dictation (AGL-171, D4): a file name in the
+    /// weights folders; empty — no VAD, the dictation asks by clock.
+    pub vad_model: Option<String>,
     /// More whisper-server arguments.
     pub args: Option<Vec<String>>,
     /// The certificate of the CA of an `https://` server (AGL-058, D12).
@@ -24,7 +27,7 @@ pub struct WhisperFile {
 }
 
 impl WhisperFile {
-    const KEYS: &'static [&'static str] = &["url", "model", "args", "private_ca"];
+    const KEYS: &'static [&'static str] = &["url", "model", "vad_model", "args", "private_ca"];
 
     pub fn parse(section: Option<Section>, path: &Path) -> Result<WhisperFile, Error> {
         let Some(mut whisper) = section else {
@@ -45,9 +48,14 @@ impl WhisperFile {
         if let Some(model) = &model {
             check_weights_name(model)?;
         }
+        let vad_model = whisper.string("vad_model")?;
+        if let Some(vad_model) = &vad_model {
+            check_weights_name(vad_model)?;
+        }
         Ok(WhisperFile {
             url,
             model,
+            vad_model,
             args: whisper.strings("args")?,
             private_ca: super::server::read_private_ca(&mut whisper)?,
         })
@@ -63,6 +71,7 @@ impl WhisperFile {
         WhisperFile {
             url: self.url.clone().or_else(|| defaults.url.clone()),
             model: self.model.clone().or_else(|| defaults.model.clone()),
+            vad_model: self.vad_model.clone().or_else(|| defaults.vad_model.clone()),
             args: self.args.clone().or_else(|| defaults.args.clone()),
             private_ca: self.private_ca.clone().or_else(|| defaults.private_ca.clone()),
         }
