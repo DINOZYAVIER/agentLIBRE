@@ -32,6 +32,9 @@ pub enum Error {
     /// `DaemonRestart` of a daemon the user manager does not hold, so there
     /// is no unit to move (AGL-147, D3).
     NoUnit,
+    /// The engine is parked (AGL-165, D7): a human's line, or a review's
+    /// turn, asked while a flow of a plane stands in a parked state.
+    EngineParked { plane: String, flow: String },
 }
 
 impl Error {
@@ -47,6 +50,7 @@ impl Error {
             Self::NoTranscriber { id } => tr!(lang, NO_TRANSCRIBER, id = id),
             Self::BadAudio => tr!(lang, BAD_AUDIO).to_string(),
             Self::NoUnit => tr!(lang, NO_UNIT).to_string(),
+            Self::EngineParked { plane, flow } => tr!(lang, PARKED, plane = plane, flow = flow),
         }
     }
 }
@@ -85,6 +89,12 @@ const BAD_AUDIO: Msg = Msg {
 const NO_UNIT: Msg = Msg {
     en: "the daemon runs outside a user unit, so it cannot be restarted by itself",
     uk: "демон поза юнітом користувача, тож сам себе перезапустити не може",
+};
+
+/// `Error::EngineParked` (AGL-165, D7).
+const PARKED: Msg = Msg {
+    en: "the engine is parked by flow `{flow}` of plane `{plane}`; it says no until the flow lets it go",
+    uk: "двиг припарковано flow `{flow}` площини `{plane}`; він каже «ні», доки flow не відпустить",
 };
 
 impl From<CoreError> for Error {

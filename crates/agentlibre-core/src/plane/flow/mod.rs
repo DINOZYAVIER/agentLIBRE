@@ -55,6 +55,11 @@ pub enum Action {
     /// the new weights. Nothing else ever touches an engine; its exit
     /// moves the state as a command's does.
     Engine,
+    /// `action.engine = "park"` (AGL-165, D6): stops the engines as
+    /// `"restart"` does and keeps the engine parked — its start refused,
+    /// a human's line answered no (D1, D7) — while the flow stands in
+    /// this state; leaving the state lifts the park.
+    Park,
 }
 
 /// A state of a flow as declared (AGL-118, D9; AGL-121, D42): what the flow
@@ -159,6 +164,26 @@ impl FlowDecl {
 #[derive(Debug, Default)]
 pub struct FlowFile {
     pub flows: Vec<FlowDecl>,
+}
+
+/// The park of AGL-165, D6: a flow of the plane standing in a state whose
+/// actions park the engine, named; while one stands there the daemon stops
+/// the engine on entry (the drive does it) and refuses its start (D1),
+/// answering a human's line with the name. No journal, no park; a journal
+/// that will not fold parks nothing either — `status` tells why.
+pub fn parked(plane_dir: &Path) -> Option<String> {
+    let decls = FlowFile::load(plane_dir).ok()?;
+    for decl in &decls.flows {
+        if !journal::path(plane_dir, decl.name()).is_file() {
+            continue;
+        }
+        let Ok(run) = journal::FlowRun::resume(decl, plane_dir) else { continue };
+        let at = decl.states().iter().position(|s| crate::machine::State::name(s) == run.state())?;
+        if decl.actions(at).iter().any(|action| matches!(action, Action::Park)) {
+            return Some(decl.name().to_owned());
+        }
+    }
+    None
 }
 
 /// What `load` keeps by the file's mtime (AGL-121, D36): a `flow.nix` is
@@ -371,12 +396,15 @@ fn read_actions(at: &mut Section) -> Result<Vec<Action>, Error> {
         read.push(Action::Notify { text: Some(text) });
     }
     // `action.engine = "restart"` (AGL-147, D2): the flow's one way to
-    // ask for an engine's stop, by the name the daemon gave it.
+    // ask for an engine's stop, by the name the daemon gave it;
+    // `"park"` (AGL-165, D6) stops the same and keeps the park while the
+    // state holds it.
     if let Some(word) = actions.string("engine")? {
-        if word != "restart" {
-            return Err(bad(&actions, "engine", FunctionProblem::BadEngineWord(word)));
+        match word.as_str() {
+            "restart" => read.push(Action::Engine),
+            "park" => read.push(Action::Park),
+            other => return Err(bad(&actions, "engine", FunctionProblem::BadEngineWord(other.to_owned()))),
         }
-        read.push(Action::Engine);
     }
     Ok(read)
 }
@@ -514,7 +542,7 @@ fn check_events(
         match action {
             // The engine's stop answers as a command does: its exit moves
             // the state (AGL-147, D2).
-            Action::Command { .. } | Action::Engine => {
+            Action::Command { .. } | Action::Engine | Action::Park => {
                 for outcome in Outcome::ALL {
                     if !covers("exit", outcome.name()) {
                         return Err(bad(

@@ -731,7 +731,7 @@ fn walk(
                 // by the name the daemon gave them, and their word moves
                 // the state as a command's does. No session ends with them:
                 // the engine lives its own life until asked (AGL-120, D2).
-                Action::Engine => Some(Event::Exit(stop_engines())),
+                Action::Engine | Action::Park => Some(Event::Exit(stop_engines())),
             };
             let Some(event) = event else { continue };
             // The limit of the whole run ends it where it stands (D33).

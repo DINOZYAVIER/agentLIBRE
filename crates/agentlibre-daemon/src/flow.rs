@@ -160,6 +160,14 @@ impl Daemon {
     /// takes the line as a human's `say` does. None answers — no delivery,
     /// and the flow stands (D20).
     pub(super) fn deliver_wake(&self, plane_dir: &Path, wake: &plane::flow::drive::Wake) -> bool {
+        // AGL-165, D7: while a flow of the plane parks the engine, only
+        // that flow's own wake may pass — its transition ends the park —
+        // and another flow's wake waits for the park to lift.
+        if let Some(flow) = plane::flow::parked(plane_dir)
+            && flow != wake.flow
+        {
+            return false;
+        }
         let mut state = self.lock();
         // The plane holds its open sessions (AGL-121, D38), and so does a
         // session opened in one of its directories: the machine's REPL is
@@ -204,6 +212,12 @@ impl Daemon {
         let Some(entry) = state.sessions.get_mut(&id) else {
             return false;
         };
+        // AGL-165, D9: only a watched session wakes — an unwatched one
+        // lets the wake stand (the miss) until a client returns to it,
+        // as relaunch stands till its REPL (agl-151).
+        if entry.subscribers.is_empty() {
+            return false;
+        }
         // The wake opens a turn as a human's message does, and the
         // session records it as a wake (AGL-121, D44, D55).
         let command = Command::Wake {
@@ -235,6 +249,11 @@ impl Daemon {
         plane_dir: &Path,
         review: &plane::flow::drive::Review,
     ) -> Result<(String, String), Error> {
+        // AGL-165, D7: a review turns on the engine too; parked, no
+        // verdict — the miss says so, as when there is no engine at all.
+        if let Some((plane, flow)) = self.parked_any() {
+            return Err(Error::EngineParked { plane, flow });
+        }
         let user = UserFile::load(&self.paths.settings_file())?;
         // The plane asked for is one the daemon holds (AGL-121, D38): only
         // its driver asks for a review.
@@ -322,6 +341,29 @@ impl Daemon {
         if let Some(holder) = holder {
             holder.post(Letter::Poke);
         }
+    }
+
+    /// The park of AGL-165, D1: a flow of any plane standing in a parked
+    /// state; while one stands, turns that would start the engine are
+    /// answered no (D7).
+    pub(super) fn parked_any(&self) -> Option<(String, String)> {
+        let dirs = std::fs::read_dir(self.paths.planes()).ok()?;
+        for entry in dirs.flatten() {
+            let dir = entry.path();
+            let name = dir.file_name()?.to_string_lossy().into_owned();
+            if let Some(flow) = plane::flow::parked(&dir) {
+                return Some((name, flow));
+            }
+        }
+        None
+    }
+
+    /// A poke for the plane of the session `id` (AGL-165, D9): a client
+    /// came back to it, and the wakes that found it unwatched may land.
+    pub(super) fn poke_session(&self, id: &str) {
+        let plane = self.lock().sessions.get(id).and_then(|entry| entry.opened.session.plane.clone());
+        let holder = plane.as_deref().and_then(|name| self.lock().plane_named(name).map(|plane| plane.holder.clone()));
+        self.poke(holder.as_ref());
     }
 }
 

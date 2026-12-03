@@ -123,19 +123,35 @@ impl Daemon {
                 self.lock().everyone.insert(client);
                 Some(Reply::Ok)
             }
-            Request::Subscribe { session: Some(id) } => match self.lock().sessions.get_mut(&id) {
-                Some(entry) => {
-                    entry.subscribers.insert(client);
+            Request::Subscribe { session: Some(id) } => {
+                // AGL-165, D9: a client back at the session — the wakes
+                // that found it unwatched may land now; the poke waits
+                // for the lock to be let go, so it goes after the block.
+                let found = match self.lock().sessions.get_mut(&id) {
+                    Some(entry) => {
+                        entry.subscribers.insert(client);
+                        true
+                    }
+                    None => false,
+                };
+                if found {
+                    self.poke_session(&id);
                     Some(Reply::Ok)
+                } else {
+                    refused(Error::NoSession { id })
                 }
-                None => refused(Error::NoSession { id }),
-            },
+            }
             Request::Say {
                 session,
                 message,
                 attached,
                 reasoning,
             } => {
+                // AGL-165, D7: no turn of a human while the engine is
+                // parked; the answer names the flow that holds it.
+                if let Some((plane, flow)) = self.parked_any() {
+                    return refused(Error::EngineParked { plane, flow });
+                }
                 let attached = attached.into_iter().filter_map(wire::attached_of).collect();
                 let reasoning = reasoning.as_deref().and_then(ReasoningLevel::parse);
                 let say = move |daemon: &Daemon, session: &str| {
@@ -346,6 +362,18 @@ impl Daemon {
                         plane::flow::Verb::Message { name, event }
                     }
                 };
+                // AGL-165, D10: reset and stop of a flow drop its wakes —
+                // the old run's are garbage, and the new run's must not
+                // meet them.
+                let dropped = match &verb {
+                    plane::flow::Verb::Reset { name } | plane::flow::Verb::Stop { name } => Some(name.clone()),
+                    _ => None,
+                };
+                if let Some(name) = dropped {
+                    self.lock().flow_wakes.retain(|(dir, flow), _| {
+                        !(flow == &name && dir.file_name().and_then(|n| n.to_str()) == Some(plane.as_str()))
+                    });
+                }
                 match self.flow_holder(&plane) {
                     Ok(handle) => {
                         let said = handle.ask(verb, lang);

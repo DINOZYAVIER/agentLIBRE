@@ -1074,6 +1074,37 @@ fn the_engine_action_takes_only_restart() {
     assert_eq!(problem, FunctionProblem::BadEngineWord("stop".into()));
 }
 
+/// `action.engine = "park"` (AGL-165, D6): the state stops the engines and
+/// keeps the park while the flow stands in it.
+const PARKED: &str = r#"{ agl, ... }: {
+  flow.bench = {
+    initial = "run";
+    state.run = {
+      action.engine = "park";
+      next.exit.any = "done";
+    };
+    state.done = { };
+  };
+}
+"#;
+
+#[test]
+fn a_parked_state_parks_while_the_flow_stands_in_it() {
+    let dir = TempDir::new();
+    let flows = read(&dir, PARKED).unwrap();
+    let flow = flows.find("bench").unwrap();
+    let at = flow.states().iter().position(|s| s.name == "run").unwrap();
+    assert!(matches!(flow.actions(at), [Action::Park]));
+    // No journal, no park; the run's park lasts while it stands in `run`
+    // and lifts when it moves on (D6).
+    assert_eq!(parked(&dir.0), None);
+    journal::FlowRun::start(flow, &dir.0).unwrap();
+    assert_eq!(parked(&dir.0).as_deref(), Some("bench"));
+    let mut run = journal::FlowRun::resume(flow, &dir.0).unwrap();
+    run.on_event(flow, Event::Exit(Outcome::Ok)).unwrap();
+    assert_eq!(parked(&dir.0), None);
+}
+
 #[test]
 fn a_notify_of_true_cards_in_the_notifiers_own_words() {
     let dir = TempDir::new();
