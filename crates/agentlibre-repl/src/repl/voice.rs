@@ -20,6 +20,7 @@ use super::transcript::Screen;
 use super::Notice;
 use agentlibre_surface::Error;
 use agentlibre_surface::dictation::{Dictation, LiveDictation};
+use agentlibre_surface::vad::Vad;
 use agentlibre_common::i18n::{Lang, m};
 use agentlibre_surface::record::Recording;
 use crate::theme::Theme;
@@ -31,6 +32,10 @@ const WATCH: Duration = Duration::from_millis(100);
 
 /// Starts a recording of at most the given number of seconds.
 pub type Recorder = Box<dyn Fn(u32) -> Result<Box<dyn Recording>, agentlibre_surface::Error> + Send + Sync>;
+
+/// Makes the VAD for one recording (AGL-171): the model of the settings,
+/// or the clock when it is not; `say` tells of the model and its fails.
+pub type VadMaker = Box<dyn Fn(&mut dyn FnMut(&str)) -> Vad + Send + Sync>;
 
 /// Queues an auto-sent transcript (AGL-123, D1).
 pub type Sender = Arc<dyn Fn(String) + Send + Sync>;
@@ -59,6 +64,8 @@ pub struct VoiceInput {
     recorder: Recorder,
     /// The live recorder (AGL-169, D5).
     recorder_live: Recorder,
+    /// The VAD of the boundaries (AGL-171).
+    vad: VadMaker,
     /// The longest recording, in seconds (D5).
     limit: u32,
     lang: Lang,
@@ -78,6 +85,7 @@ impl VoiceInput {
         dictation: Arc<dyn Dictation>,
         recorder: Recorder,
         recorder_live: Recorder,
+        vad: VadMaker,
         limit: u32,
         lang: Lang,
         theme: Theme,
@@ -87,6 +95,7 @@ impl VoiceInput {
             dictation,
             recorder,
             recorder_live,
+            vad,
             limit,
             lang,
             theme,
@@ -189,9 +198,15 @@ impl VoiceInput {
             })
         };
         // Whisper hears the recording as it grows; the server-warming
-        // thread reports to it before the first hearing.
+        // thread reports to it before the first hearing. The VAD of the
+        // settings keeps the boundaries (AGL-171, D3).
         let (warm, live) = if live {
-            (None, Some(LiveDictation::start(self.dictation.clone(), Some(warm))))
+            let mut say = {
+                let me = self.clone();
+                move |line: &str| me.notice(line, Notice::Info)
+            };
+            let vad = (self.vad)(&mut say);
+            (None, Some(LiveDictation::start(self.dictation.clone(), Some(warm), vad)))
         } else {
             (Some(warm), None)
         };

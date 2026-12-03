@@ -16,6 +16,7 @@ use agentlibre_proto::{self as proto, Reply, Request, Word};
 use crate::Error;
 use crate::daemon::connect;
 use crate::record::{self, Recording};
+use crate::vad::{Event, Vad};
 
 /// What whisper heard in an audio: its text and the words with their times
 /// within it (AGL-169, D3); a model that hears gives no words.
@@ -58,6 +59,10 @@ const LEAD_MS: u64 = 300;
 
 /// How much of the confirmed text goes with a hearing as its prompt.
 const PROMPT_CHARS: usize = 200;
+
+/// How much silence past a found edge goes into the phrase's window, so
+/// the last word is heard whole (AGL-171, D1).
+const TAIL_MS: u64 = 200;
 
 /// A word as two hearings compare it: lowercase, bare of punctuation,
 /// which two hearings of the same syllable rarely agree on otherwise.
@@ -160,6 +165,16 @@ impl Live {
         self.tail.clear();
     }
 
+    /// A phrase at its found edge (AGL-171, D1): the window from
+    /// `offset`, heard once, is confirmed whole, and the stretch to be
+    /// heard starts past `edge`.
+    pub fn flush(&mut self, offset: u64, words: &[Word], edge: u64) {
+        let fresh = self.fresh(offset, words);
+        self.confirmed.extend(fresh);
+        self.tail.clear();
+        self.start = self.start.max(edge);
+    }
+
     /// The stretch starts at `to` at the latest: the silence before the
     /// voice is not heard.
     pub fn advance(&mut self, to: u64) {
@@ -181,14 +196,27 @@ struct Ask {
     offset: u64,
     end: u64,
     prompt: Option<String>,
+    /// The edge of a phrase found by the VAD: what this hearing gives is
+    /// confirmed whole at it (AGL-171, D1).
+    edge: Option<u64>,
 }
 
-/// The live dictation of one recording (AGL-169, D5, D6): a thread asks
-/// whisper one hearing at a time; `tick`, called often, takes the answers
-/// and asks the next when it is due; `finish` hears the rest.
+/// The live dictation of one recording (AGL-169, D5, D6; AGL-171): a
+/// thread asks whisper one hearing at a time; `tick`, called often, feeds
+/// the VAD, takes the answers and asks the next hearing — at a phrase's
+/// edge at once (D1), else by the clock while the voice runs (D3);
+/// `finish` hears the rest.
 pub struct LiveDictation {
     dictation: Arc<dyn Dictation>,
     live: Live,
+    /// The VAD of the boundaries, or the clock (AGL-171, D3).
+    vad: Vad,
+    /// How many samples of the recording the VAD has heard.
+    fed: usize,
+    /// The VAD says the voice runs.
+    voice: bool,
+    /// A phrase ended at this millisecond and waits for its hearing.
+    edge: Option<u64>,
     asks: Option<MpscSender<Ask>>,
     answers: Receiver<(Ask, Result<Heard, Error>)>,
     /// A hearing is out.
@@ -201,9 +229,14 @@ pub struct LiveDictation {
 }
 
 impl LiveDictation {
-    /// Starts the worker; `warm` is the server being brought up, waited
-    /// for before the first hearing.
-    pub fn start(dictation: Arc<dyn Dictation>, warm: Option<JoinHandle<Result<(), Error>>>) -> LiveDictation {
+    /// Starts the worker with the human's VAD; `warm` is the server being
+    /// brought up, waited for before the first hearing.
+    pub fn start(
+        dictation: Arc<dyn Dictation>,
+        warm: Option<JoinHandle<Result<(), Error>>>,
+        vad: Vad,
+    ) -> LiveDictation {
+        let clock = vad.is_clock();
         let (asks, asked) = mpsc::channel::<Ask>();
         let (tell, answers) = mpsc::channel();
         let worker = dictation.clone();
@@ -221,6 +254,12 @@ impl LiveDictation {
         LiveDictation {
             dictation,
             live: Live::default(),
+            vad,
+            fed: 0,
+            // The clock of AGL-169 always hears; with the VAD the first
+            // hearing waits for its Start.
+            voice: clock,
+            edge: None,
             asks: Some(asks),
             answers,
             busy: false,
@@ -235,13 +274,28 @@ impl LiveDictation {
         self.busy = false;
         match heard {
             Ok(heard) if heard.words.is_empty() && !heard.text.trim().is_empty() => self.failed = true,
-            Ok(heard) => self.live.hear(ask.offset, &heard.words, ask.end),
+            Ok(heard) => match ask.edge {
+                Some(edge) => self.live.flush(ask.offset, &heard.words, edge),
+                None => self.live.hear(ask.offset, &heard.words, ask.end),
+            },
             Err(_) => self.failed = true,
         }
     }
 
-    /// Takes the answers come and asks the next hearing when it is due;
-    /// the live text `(confirmed, tail)` when it changed.
+    /// Sends a hearing when the worker stands.
+    fn send(&mut self, ask: Ask) {
+        if let Some(asks) = &self.asks
+            && asks.send(ask).is_ok()
+        {
+            self.busy = true;
+            self.asked = Some(Instant::now());
+        }
+    }
+
+    /// Takes the answers come, feeds the VAD, and asks the next hearing:
+    /// at a phrase's edge at once (AGL-171, D1), else by the clock while
+    /// the voice runs (D3); the live text `(confirmed, tail)` when it
+    /// changed.
     pub fn tick(&mut self, recording: &mut dyn Recording) -> Option<(String, String)> {
         let mut changed = false;
         while let Ok((ask, heard)) = self.answers.try_recv() {
@@ -249,28 +303,85 @@ impl LiveDictation {
             changed = true;
         }
         let now = recording.pull()?;
-        let due = self.asked.is_none_or(|at| at.elapsed() >= HEAR_EVERY);
-        if self.busy || self.failed || !due {
+        // The VAD hears what came since the last look (AGL-171, D3).
+        if !self.vad.is_clock() {
+            let pcm = recording.pcm();
+            if pcm.len() > self.fed {
+                let from = self.fed as u64 / 16;
+                for event in self.vad.voice(from, &pcm[self.fed..]) {
+                    match event {
+                        // A phrase whose edge waits for its hearing keeps
+                        // its window: the next voice does not move it.
+                        Event::Start(ms) => {
+                            self.voice = true;
+                            self.asked = None;
+                            if self.edge.is_none() {
+                                self.live.advance(ms.saturating_sub(LEAD_MS));
+                            }
+                        }
+                        // Between phrases no hearing leaves (D3).
+                        Event::End(ms) => {
+                            self.voice = false;
+                            self.edge = Some(ms);
+                        }
+                    }
+                }
+                self.fed = pcm.len();
+            }
+        }
+        if self.busy || self.failed {
             return changed.then(|| self.live.text());
         }
-        match recording.voiced_from(self.live.start()) {
-            None => {
-                if !self.live.text().1.is_empty() {
-                    changed = true;
-                }
-                self.live.skip(now);
+        // A phrase ended: its window, silence past the edge left out, is
+        // heard at once and confirmed whole (D1).
+        if let Some(silence) = self.edge.take() {
+            let offset = self.live.start();
+            let edge = (silence + TAIL_MS).min(now);
+            if edge > offset {
+                self.send(Ask {
+                    wav: recording.audio_range(offset, edge),
+                    offset,
+                    end: edge,
+                    prompt: self.live.prompt(),
+                    edge: Some(edge),
+                });
+                return changed.then(|| self.live.text());
             }
-            Some(voice) => {
-                self.live.advance(voice.saturating_sub(LEAD_MS));
-                let offset = self.live.start();
-                let ask = Ask { wav: recording.audio_from(offset), offset, end: now, prompt: self.live.prompt() };
-                if let Some(asks) = &self.asks
-                    && asks.send(ask).is_ok()
-                {
-                    self.busy = true;
-                    self.asked = Some(Instant::now());
+        }
+        if self.asked.is_some_and(|at| at.elapsed() < HEAR_EVERY) {
+            return changed.then(|| self.live.text());
+        }
+        if self.vad.is_clock() {
+            match recording.voiced_from(self.live.start()) {
+                None => {
+                    if !self.live.text().1.is_empty() {
+                        changed = true;
+                    }
+                    self.live.skip(now);
+                }
+                Some(voice) => {
+                    self.live.advance(voice.saturating_sub(LEAD_MS));
+                    let offset = self.live.start();
+                    self.send(Ask {
+                        wav: recording.audio_from(offset),
+                        offset,
+                        end: now,
+                        prompt: self.live.prompt(),
+                        edge: None,
+                    });
                 }
             }
+        } else if self.voice {
+            // The voice runs without a pause: the clock of AGL-169 keeps
+            // the live text growing (D3).
+            let offset = self.live.start();
+            self.send(Ask {
+                wav: recording.audio_from(offset),
+                offset,
+                end: now,
+                prompt: self.live.prompt(),
+                edge: None,
+            });
         }
         changed.then(|| self.live.text())
     }

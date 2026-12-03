@@ -1,6 +1,7 @@
 use std::sync::Mutex;
 
 use super::*;
+use crate::vad::Vad;
 
 /// The words of `text`, one per 500 ms from `from` (ms of the audio).
 fn words(text: &str, from: u32) -> Vec<Word> {
@@ -164,7 +165,7 @@ fn settle(live: &mut LiveDictation, tape: &mut Tape) -> Option<(String, String)>
 #[test]
 fn the_live_text_grows_and_the_rest_is_heard_at_the_end() {
     let ear = Ear::new(vec![heard("hello there"), heard("hello there friend"), heard("hello there friend of mine")]);
-    let mut live = LiveDictation::start(ear.clone(), None);
+    let mut live = LiveDictation::start(ear.clone(), None, Vad::clock());
     // The voice begins at one second: the silence before it, but a lead,
     // is not heard.
     let mut tape = Tape { ms: 3_000, voice: Some(1_000) };
@@ -187,7 +188,7 @@ fn the_live_text_grows_and_the_rest_is_heard_at_the_end() {
 #[test]
 fn silence_is_not_heard_and_a_failure_hears_the_whole() {
     let ear = Ear::new(vec![Err(agentlibre_client::Error::Gone.into())]);
-    let mut live = LiveDictation::start(ear.clone(), None);
+    let mut live = LiveDictation::start(ear.clone(), None, Vad::clock());
     let mut tape = Tape { ms: 3_000, voice: None };
     assert_eq!(live.tick(&mut tape), None);
     assert!(!live.busy, "silence asks nothing");
@@ -200,7 +201,7 @@ fn silence_is_not_heard_and_a_failure_hears_the_whole() {
     assert_eq!(live.finish(&record::wav16k(&[0; 16])), None, "the whole is heard instead");
     // A hearing with text but no times cannot be placed: the same.
     let ear = Ear::new(vec![Ok(Heard { text: "words".into(), words: Vec::new() })]);
-    let mut live = LiveDictation::start(ear, None);
+    let mut live = LiveDictation::start(ear, None, Vad::clock());
     let mut tape = Tape { ms: 3_000, voice: Some(0) };
     live.tick(&mut tape);
     settle(&mut live, &mut tape);
@@ -210,7 +211,124 @@ fn silence_is_not_heard_and_a_failure_hears_the_whole() {
 #[test]
 fn a_silent_recording_is_no_text() {
     let ear = Ear::new(Vec::new());
-    let live = LiveDictation::start(ear.clone(), None);
+    let live = LiveDictation::start(ear.clone(), None, Vad::clock());
     assert_eq!(live.finish(&record::wav16k(&vec![0; 16_000])).as_deref(), Some(""));
     assert!(ear.asked.lock().unwrap().is_empty());
+}
+
+/// A microphone of the tests for the VAD (AGL-171): the samples it took,
+/// loud for voice and zero for silence.
+#[derive(Default)]
+struct Mic {
+    pcm: Vec<i16>,
+}
+
+impl Mic {
+    fn say(&mut self, ms: u64, voice: bool) {
+        let sample = if voice { 8_000 } else { 0 };
+        self.pcm.extend(std::iter::repeat_n(sample, (ms * 16) as usize));
+    }
+}
+
+impl Recording for Mic {
+    fn finished(&mut self) -> bool {
+        false
+    }
+    fn pull(&mut self) -> Option<u64> {
+        Some(self.pcm.len() as u64 / 16)
+    }
+    fn pcm(&self) -> &[i16] {
+        &self.pcm
+    }
+    fn audio_from(&self, from_ms: u64) -> Vec<u8> {
+        self.audio_range(from_ms, u64::MAX / 16)
+    }
+    fn audio_range(&self, from_ms: u64, to_ms: u64) -> Vec<u8> {
+        let from = ((from_ms * 16) as usize).min(self.pcm.len());
+        let to = ((to_ms * 16) as usize).clamp(from, self.pcm.len());
+        record::wav16k(&self.pcm[from..to])
+    }
+    fn stop(self: Box<Self>) -> Result<Vec<u8>, Error> {
+        Ok(Vec::new())
+    }
+    fn cancel(self: Box<Self>) {}
+}
+
+/// Ticks until the hearing out came back.
+fn settle_mic(live: &mut LiveDictation, mic: &mut Mic) -> Option<(String, String)> {
+    let at = Instant::now();
+    loop {
+        if let Some(text) = live.tick(mic) {
+            return Some(text);
+        }
+        if !live.busy || at.elapsed() > Duration::from_secs(5) {
+            return None;
+        }
+        thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// The lengths (ms) of the audios whisper was asked.
+fn lengths(ear: &Ear) -> Vec<u64> {
+    ear.asked.lock().unwrap().iter().map(|(ms, _)| *ms).collect()
+}
+
+#[test]
+fn a_phrase_end_is_heard_once_and_confirmed_whole() {
+    let ear = Ear::new(vec![heard("hello there")]);
+    let mut live = LiveDictation::start(ear.clone(), None, Vad::loudness());
+    let mut mic = Mic::default();
+    mic.say(1_000, false);
+    mic.say(1_500, true);
+    mic.say(1_000, false);
+    live.tick(&mut mic);
+    assert_eq!(settle_mic(&mut live, &mut mic), Some(("hello there".into(), String::new())), "one hearing confirms");
+    // The window: the lead before the voice to the tail past its end,
+    // the silence after it left out (D1).
+    let asked = lengths(&ear);
+    assert_eq!(asked.len(), 1);
+    assert!((1_900..=2_100).contains(&asked[0]), "{asked:?}");
+    // In the silence between phrases no hearing leaves, the clock due or
+    // not (D3).
+    mic.say(3_000, false);
+    live.asked = None;
+    assert_eq!(live.tick(&mut mic), None);
+    assert!(!live.busy);
+    assert_eq!(lengths(&ear).len(), 1);
+}
+
+#[test]
+fn a_voice_without_a_pause_stays_on_the_clock() {
+    let ear = Ear::new(vec![heard("hello there"), heard("hello there friend")]);
+    let mut live = LiveDictation::start(ear.clone(), None, Vad::loudness());
+    let mut mic = Mic::default();
+    mic.say(3_000, true);
+    live.tick(&mut mic);
+    assert_eq!(settle_mic(&mut live, &mut mic), Some((String::new(), "hello there".into())), "one hearing confirms nothing");
+    // The clock is due again: the second hearing agrees on the first
+    // words (AGL-169, D5).
+    mic.say(500, true);
+    live.asked = None;
+    live.tick(&mut mic);
+    assert_eq!(settle_mic(&mut live, &mut mic), Some(("hello there".into(), "friend".into())));
+    assert_eq!(lengths(&ear).len(), 2);
+}
+
+#[test]
+fn a_phrase_waiting_for_whisper_keeps_its_window_when_the_next_begins() {
+    let ear = Ear::new(vec![heard("hello")]);
+    let mut live = LiveDictation::start(ear.clone(), None, Vad::loudness());
+    let mut mic = Mic::default();
+    mic.say(600, true);
+    mic.say(700, false);
+    mic.say(600, true);
+    // Whisper is busy while the VAD finds the end and the next start.
+    live.busy = true;
+    assert_eq!(live.tick(&mut mic), None);
+    live.busy = false;
+    live.tick(&mut mic);
+    assert_eq!(settle_mic(&mut live, &mut mic), Some(("hello".into(), String::new())));
+    // The first phrase from its start, not from the next voice.
+    let asked = lengths(&ear);
+    assert!((700..=900).contains(&asked[0]), "{asked:?}");
 }

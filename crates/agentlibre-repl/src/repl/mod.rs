@@ -1406,6 +1406,12 @@ pub fn run(setup: Setup) -> Result<End, Error> {
         dictation,
         Box::new(agentlibre_surface::record::start),
         Box::new(agentlibre_surface::record::start_live),
+        {
+            let paths = paths.clone();
+            // The VAD of the settings; the model comes on the first
+            // dictation, once (AGL-171, D4).
+            Box::new(move |say| agentlibre_surface::vad::Vad::load(&paths, lang, say))
+        },
         repl.max_record_seconds,
         lang,
         theme.clone(),
@@ -2198,6 +2204,7 @@ mod tests {
                     Ok(Box::new(FakeRecording(fake.clone())))
                 })
             },
+            Box::new(|_say| agentlibre_surface::vad::Vad::clock()),
             60,
             Lang::En,
             Theme::plain(),

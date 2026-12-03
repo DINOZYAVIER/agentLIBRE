@@ -13,6 +13,7 @@ use agentlibre_common::i18n::Lang;
 use agentlibre_common::paths::Paths;
 use agentlibre_surface::dictation::{Dictation, LiveDictation, RemoteVoice};
 use agentlibre_surface::record::{self, Recording};
+use agentlibre_surface::vad::Vad;
 
 /// What the text of a dictation does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -81,7 +82,14 @@ impl Voice {
         });
         let (recording, live) = match dictation {
             Some(dictation) => match record::start_live(limit) {
-                Ok(recording) => (Ok(recording), Some(LiveDictation::start(dictation, None))),
+                Ok(recording) => {
+                    // The VAD of the settings, its session kept across
+                    // recordings (AGL-171, D3); the field says nothing.
+                    let vad = Paths::from_env(|name| std::env::var_os(name))
+                        .map(|paths| Vad::load(&paths, lang, &mut |_| {}))
+                        .unwrap_or_else(|_| Vad::clock());
+                    (Ok(recording), Some(LiveDictation::start(dictation, None, vad)))
+                }
                 Err(_) => (record::start(limit), None),
             },
             None => (record::start(limit), None),
